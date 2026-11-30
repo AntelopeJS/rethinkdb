@@ -33,7 +33,7 @@
     "lint": "oxlint",
     "prepack": "pnpm run build",
     "release": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run prepack && release-it",
-    "typecheck": "tsc --noEmit && tsc -p .agents/skills/formal-index-rebuild",
+    "typecheck": "tsc --noEmit && tsc -p .agents/skills/formal-index-rebuild && tsc --noEmit -p ./scripts/tsconfig.json",
     "test": "pnpm run build && ajs module test . --timeout 30000 && pnpm run test:external:run && pnpm run test:formal",
     "test:external": "pnpm run build && pnpm run test:external:run",
     "test:formal": "node .agents/skills/formal-index-rebuild/check.mjs",
@@ -58,7 +58,7 @@
   },
   "devDependencies": {
     "@antelopejs/core": "~1.24.0",
-    "@antelopejs/tooling-configs": "^0.10.15",
+    "@antelopejs/tooling-configs": "^0.10.18",
     "@types/chai": "^5.0.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.7",

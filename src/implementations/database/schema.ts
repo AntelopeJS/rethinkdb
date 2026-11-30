@@ -43,7 +43,9 @@ export function GetExternalTable(
   schemaId: string,
   tableId: string,
 ): ExternalTable {
-  const table = externalTables.get(schemaId)?.[tableId];
+  const tables = externalTables.get(schemaId);
+  const table =
+    tables && Object.hasOwn(tables, tableId) ? tables[tableId] : undefined;
   assert(table, `Table '${schemaId}.${tableId}' is not registered`);
   return table;
 }
