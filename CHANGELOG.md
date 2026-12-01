@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.10.9
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.8...v1.10.9)
+
+### 🩹 Fixes
+
+- **deps:** Update dependency chai to v6 ([#159](https://github.com/AntelopeJS/rethinkdb/pull/159))
+- **deps:** Update dependency rethinkdb-ts to v3 ([#160](https://github.com/AntelopeJS/rethinkdb/pull/160))
+
+### 📦 Build
+
+- **ci:** Sync tooling-configs 0.10.12 ([#149](https://github.com/AntelopeJS/rethinkdb/pull/149))
+- **deps:** Bump tooling-configs to 0.10.14 ([#152](https://github.com/AntelopeJS/rethinkdb/pull/152))
+- **deps:** Bump tooling-configs to 0.10.15 ([#153](https://github.com/AntelopeJS/rethinkdb/pull/153))
+- **deps:** Bump tooling-configs to 0.10.18 ([#157](https://github.com/AntelopeJS/rethinkdb/pull/157))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to ~1.24.0 ([#139](https://github.com/AntelopeJS/rethinkdb/pull/139))
+- **deps:** Update dependency @types/node to v22.20.5 ([#141](https://github.com/AntelopeJS/rethinkdb/pull/141))
+- **deps:** Update dependency @types/semver to v7.8.0 ([#142](https://github.com/AntelopeJS/rethinkdb/pull/142))
+- **deps:** Update tooling-configs to 0.10.7 and refuse releases younger than 24 hours ([#140](https://github.com/AntelopeJS/rethinkdb/pull/140))
+- **deps:** Update antelopejs tooling configs ([#138](https://github.com/AntelopeJS/rethinkdb/pull/138))
+- **deps:** Update dependency eslint-plugin-perfectionist to v5.14.0 ([#143](https://github.com/AntelopeJS/rethinkdb/pull/143))
+- **deps:** Update dependency knip to v6.48.0 ([#144](https://github.com/AntelopeJS/rethinkdb/pull/144))
+- **deps:** Update dependency release-it to v21 ([#147](https://github.com/AntelopeJS/rethinkdb/pull/147))
+- **deps:** Update dependency @antelopejs/core to v1.24.9 ([#150](https://github.com/AntelopeJS/rethinkdb/pull/150))
+- **deps:** Update dependency @types/chai to v5 ([#146](https://github.com/AntelopeJS/rethinkdb/pull/146))
+- **deps:** Update dependency @antelopejs/core to v1.24.12 ([#154](https://github.com/AntelopeJS/rethinkdb/pull/154))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.16 ([#151](https://github.com/AntelopeJS/rethinkdb/pull/151))
+- **deps:** Update dependency @types/node to ^22.20.7 ([#156](https://github.com/AntelopeJS/rethinkdb/pull/156))
+- **deps:** Update dependency @antelopejs/core to ~1.25.0 ([#158](https://github.com/AntelopeJS/rethinkdb/pull/158))
+
+### ✅ Tests
+
+- Give each test and hook 10 s ([#145](https://github.com/AntelopeJS/rethinkdb/pull/145))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+- dada-sudo
+
 ## v1.10.8
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.7...v1.10.8)
