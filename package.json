@@ -54,7 +54,7 @@
     "@antelopejs/interface-database-catalog": ">=0.1.1 <0.2.0",
     "chai": "^6.0.0",
     "reflect-metadata": "^0.2.2",
-    "rethinkdb-ts": "^2.7.0"
+    "rethinkdb-ts": "^3.0.0"
   },
   "devDependencies": {
     "@antelopejs/core": "~1.25.0",
