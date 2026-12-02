@@ -125,9 +125,9 @@ Initialization builds every missing index at boot, so a boot that adds indexes t
 | Package                                  | Supported | Tested with |
 | ---------------------------------------- | --------- | ----------- |
 | `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.4`     |
-| `@antelopejs/interface-database`         | `~0.4.4`  | `0.4.4`     |
+| `@antelopejs/interface-database`         | `~0.4.4`  | `0.4.5`     |
 | `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.1`     |
-| `@antelopejs/interface-rethinkdb`        | `~0.1.0`  | `0.1.0`     |
+| `@antelopejs/interface-rethinkdb`        | `~0.1.0`  | `0.1.2`     |
 
 <!-- antelopejs-docs-compat:end -->
 
