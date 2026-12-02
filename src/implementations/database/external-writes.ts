@@ -417,7 +417,12 @@ async function Insert(
     ? [...(result.generated_keys ?? [])]
     : [];
   return documents.map((document) => {
-    const stored = document[table.primaryKey] ?? generated.shift() ?? null;
+    const stored =
+      (Object.hasOwn(document, table.primaryKey)
+        ? document[table.primaryKey]
+        : undefined) ??
+      generated.shift() ??
+      null;
     return key === "array"
       ? JSON.stringify(KeyData(stored))
       : (Text(stored) ?? "");
