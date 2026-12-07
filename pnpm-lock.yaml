@@ -12,8 +12,8 @@ importers:
         specifier: ~0.5.1
         version: 0.5.4
       '@antelopejs/interface-database':
-        specifier: ~0.4.4
-        version: 0.4.5(@antelopejs/interface-core@0.5.4)
+        specifier: 0.4.6-next.160.ge6d2fb7
+        version: 0.4.6-next.160.ge6d2fb7(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-catalog':
         specifier: ~0.1.1
         version: 0.1.2(@antelopejs/interface-core@0.5.4)
@@ -100,10 +100,10 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.0
 
-  '@antelopejs/interface-database@0.4.5':
-    resolution: {integrity: sha512-roZ5DpgtHEHPdA4QV3HkdF/bDz604opl5/e3X++YErqKm5/hxLS6Zu538Eis+6Oc526wYACp+Rx/597PGs5j7g==}
+  '@antelopejs/interface-database@0.4.6-next.160.ge6d2fb7':
+    resolution: {integrity: sha512-/yrwUEd8UEFOBSzXkd6cgKUzlh+HKALCxrz3fNd9JF6E+Zl2xq0tS/4OZN5/1cBE0eVZj9PeFQmvcbNHsOdbkw==}
     peerDependencies:
-      '@antelopejs/interface-core': '>=0.5.1 <0.6.0'
+      '@antelopejs/interface-core': ~0.5.1
 
   '@antelopejs/interface-rethinkdb@0.1.3':
     resolution: {integrity: sha512-btqsTFJ2d6lqsqgpivzhoXboMRVsPc50wLpHngCj1Ff/k1C7E/TeIZkKwCZXpLE3GTBW4p06LtCJeFmmVmS8bQ==}
@@ -2386,7 +2386,7 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.4
 
-  '@antelopejs/interface-database@0.4.5(@antelopejs/interface-core@0.5.4)':
+  '@antelopejs/interface-database@0.4.6-next.160.ge6d2fb7(@antelopejs/interface-core@0.5.4)':
     dependencies:
       '@antelopejs/interface-core': 0.5.4
 

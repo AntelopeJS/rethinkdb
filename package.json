@@ -50,7 +50,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.4",
+    "@antelopejs/interface-database": "0.4.6-next.160.ge6d2fb7",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "chai": "^6.0.0",
     "reflect-metadata": "^0.2.2",
