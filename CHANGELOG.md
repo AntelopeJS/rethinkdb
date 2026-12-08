@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.10.10
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.9...v1.10.10)
+
+### 🩹 Fixes
+
+- **lint:** Satisfy antelopejs(no-inherited-key-lookup) ([#162](https://github.com/AntelopeJS/rethinkdb/pull/162))
+- **deps:** Depend on the stable @antelopejs/interface-database
+
+### 📦 Build
+
+- **deps:** Pin interface-database 0.4.6-next.160.ge6d2fb7 ([#166](https://github.com/AntelopeJS/rethinkdb/pull/166))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.19 ([#155](https://github.com/AntelopeJS/rethinkdb/pull/155))
+- **deps:** Update antelopejs packages ([#161](https://github.com/AntelopeJS/rethinkdb/pull/161))
+- **deps:** Update antelopejs packages ([#163](https://github.com/AntelopeJS/rethinkdb/pull/163))
+- **deps:** Update antelopejs tooling configs ([#164](https://github.com/AntelopeJS/rethinkdb/pull/164))
+- **deps:** Update dependency @antelopejs/interface-database-catalog to v0.1.2 ([#165](https://github.com/AntelopeJS/rethinkdb/pull/165))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.9
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.8...v1.10.9)
