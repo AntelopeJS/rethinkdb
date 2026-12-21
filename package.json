@@ -78,7 +78,7 @@
   "optionalDependencies": {
     "@antelopejs/interface-rethinkdb": "~0.1.0"
   },
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@10.34.10",
   "antelopeJs": {
     "implements": [
       "@antelopejs/interface-database",
