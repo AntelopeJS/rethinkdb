@@ -12,7 +12,7 @@ EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
   Boots,           \* the processes that boot together
-  Attempts,        \* REBUILD_ATTEMPTS (initialize.ts:31)
+  Attempts,        \* REBUILD_ATTEMPTS (initialize.ts:36)
   Queries,         \* how many reads of N run while the boots do
   LeftoverRebuild, \* TRUE when an earlier boot left N__rebuild built by the old function
   SwapByDrop,      \* variant, FALSE in the code: drop N, then rename without overwrite
@@ -64,7 +64,7 @@ RebuildState ==
 \* A step that threw: `rebuildIndex` goes to its catch block.
 Throws(b) == pc' = [pc EXCEPT ![b] = "reread"]
 
-\* initialize.ts:157 and 139, `planIndexes` and `applyIndexPlan`: one `index_status` read says whether N is current.
+\* initialize.ts:199 and 181, `planIndexes` and `applyIndexPlan`: one `index_status` read says whether N is current.
 Plan(b) ==
   /\ pc[b] = "plan"
   /\ IF stored = "new"
@@ -74,7 +74,7 @@ Plan(b) ==
             /\ seen' = [seen EXCEPT ![b] = RebuildState]
   /\ UNCHANGED <<stored, rebuild, ready, left, asked, missed>>
 
-\* initialize.ts:91, `INDEX_DROP` of a leftover rebuild built by another function.
+\* initialize.ts:133, `INDEX_DROP` of a leftover rebuild built by another function.
 Drop(b) ==
   /\ pc[b] = "drop"
   /\ IF seen[b] = "stale" /\ ~KeepLeftover
@@ -87,7 +87,7 @@ Drop(b) ==
             /\ UNCHANGED rebuild
   /\ UNCHANGED <<stored, ready, left, seen, asked, missed>>
 
-\* initialize.ts:94, `createIndex` ignores "already exists" (initialize.ts:28), so a rebuild another boot made stays.
+\* initialize.ts:136, `createIndex` ignores "already exists" (initialize.ts:33), so a rebuild another boot made stays.
 Create(b) ==
   /\ pc[b] = "create"
   /\ IF rebuild = "none"
@@ -97,7 +97,7 @@ Create(b) ==
   /\ pc' = [pc EXCEPT ![b] = "wait"]
   /\ UNCHANGED <<stored, left, seen, asked, missed>>
 
-\* initialize.ts:95, `INDEX_WAIT` fails on a missing index and waits for one that is building.
+\* initialize.ts:137, `INDEX_WAIT` fails on a missing index and waits for one that is building.
 Wait(b) ==
   /\ pc[b] = "wait"
   /\ IF rebuild = "none"
@@ -106,7 +106,7 @@ Wait(b) ==
             /\ pc' = [pc EXCEPT ![b] = "rename"]
   /\ UNCHANGED <<stored, rebuild, ready, left, seen, asked, missed>>
 
-\* initialize.ts:96, `INDEX_RENAME` with `overwrite: true` is one request: N holds the rebuild's function and N__rebuild is gone.
+\* initialize.ts:138, `INDEX_RENAME` with `overwrite: true` is one request: N holds the rebuild's function and N__rebuild is gone.
 Rename(b) ==
   /\ pc[b] = "rename"
   /\ IF rebuild = "none"
@@ -129,7 +129,7 @@ RenameAfterDrop(b) ==
   /\ pc' = [pc EXCEPT ![b] = "done"]
   /\ UNCHANGED <<ready, left, seen, asked, missed>>
 
-\* initialize.ts:120, the catch block of `rebuildIndex`: read the index again, stop once it is current, otherwise retry from what was read.
+\* initialize.ts:162, the catch block of `rebuildIndex`: read the index again, stop once it is current, otherwise retry from what was read.
 Reread(b) ==
   /\ pc[b] = "reread"
   /\ IF NoReread

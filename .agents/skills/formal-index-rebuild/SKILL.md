@@ -72,15 +72,15 @@ Read each TLC result with the pstack `/statechart` skill: a violation shows as i
 
 | Model action | Code |
 | --- | --- |
-| `Plan` | `planIndexes`, `readStoredIndexes`, `compareIndex` (src/implementations/database/index-state.ts), `applyIndexPlan`, `ensureIndexes` (initialize.ts:139, 157) |
-| `Drop` | `swapInRebuild`, the `INDEX_DROP` of a rebuild whose `rebuildState` is `stale` or `unreadable` (initialize.ts:91) |
-| `Create` | `createIndex`, `createIfMissing`, `isAlreadyExists` (initialize.ts:28, 94) |
-| `Wait` | the `INDEX_WAIT` of `swapInRebuild` (initialize.ts:95) |
-| `Rename` | the `INDEX_RENAME` with `overwrite: true` of `swapInRebuild` (initialize.ts:96) |
-| `Reread` | the catch block and loop of `rebuildIndex`, `REBUILD_ATTEMPTS` (initialize.ts:31, 116, 120) |
+| `Plan` | `planIndexes`, `readStoredIndexes`, `compareIndex` (src/implementations/database/index-state.ts), `applyIndexPlan`, `ensureIndexes` (initialize.ts:181, 199) |
+| `Drop` | `swapInRebuild`, the `INDEX_DROP` of a rebuild whose `rebuildState` is `stale` or `unreadable` (initialize.ts:133) |
+| `Create` | `createIndex`, `createIfMissing`, `isAlreadyExists` (initialize.ts:33, 136) |
+| `Wait` | the `INDEX_WAIT` of `swapInRebuild` (initialize.ts:137) |
+| `Rename` | the `INDEX_RENAME` with `overwrite: true` of `swapInRebuild` (initialize.ts:138) |
+| `Reread` | the catch block and loop of `rebuildIndex`, `REBUILD_ATTEMPTS` (initialize.ts:36, 158, 162) |
 | `BuildFinishes`, `Query` | the server building an index, and a read through `buildIndexedRead` (indexes.ts) |
 
-The sync commit is `a1b2653` on AntelopeJS/rethinkdb `next`. Every `\* file.ts:NN` comment cites the code at that commit.
+The sync commit is `74f47bb` on AntelopeJS/rethinkdb. Every `\* file.ts:NN` comment cites the code at that commit.
 
 ## Bounds and what is left out
 
