@@ -1,5 +1,37 @@
 # Changelog
 
+## v1.10.11
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.10...v1.10.11)
+
+### 🔥 Performance
+
+- **lookup:** Read a scoped lookup by primary key or instance index ([#177](https://github.com/AntelopeJS/rethinkdb/pull/177))
+
+### 🩹 Fixes
+
+- **schema:** Create each table once when several processes start together ([#178](https://github.com/AntelopeJS/rethinkdb/pull/178))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.25.4 ([#167](https://github.com/AntelopeJS/rethinkdb/pull/167))
+- **deps:** Update dependency @antelopejs/tooling-configs to ~0.11.0 ([#168](https://github.com/AntelopeJS/rethinkdb/pull/168))
+- **deps:** Update dependency @antelopejs/core to ~1.26.0 ([#170](https://github.com/AntelopeJS/rethinkdb/pull/170))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.7 ([#169](https://github.com/AntelopeJS/rethinkdb/pull/169))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.8 ([#171](https://github.com/AntelopeJS/rethinkdb/pull/171))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.9 ([#174](https://github.com/AntelopeJS/rethinkdb/pull/174))
+- **deps:** Update antelopejs packages ([#173](https://github.com/AntelopeJS/rethinkdb/pull/173))
+- **deps:** Update dependency @types/node to ^22.20.8 ([#175](https://github.com/AntelopeJS/rethinkdb/pull/175))
+- **deps:** Update pnpm to v10.34.10 ([#176](https://github.com/AntelopeJS/rethinkdb/pull/176))
+
+### 🤖 CI
+
+- Extract the Windows RethinkDB zip with Expand-Archive ([#172](https://github.com/AntelopeJS/rethinkdb/pull/172))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.10
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.9...v1.10.10)
