@@ -104,6 +104,7 @@ To use the driver directly instead, add `@antelopejs/interface-rethinkdb` and re
 
 - Each schema is a RethinkDB database, and each schema table is a table in it. Every table has a `tenant_id` index that scopes it to one instance. The database also holds an `__instances__` table that records the instances of the schema.
 - Each declared index `<name>` becomes a `<name>__i` index led by the instance. An index declared with `crossInstance: true` also gets an unprefixed `<name>` index for `CROSS_INSTANCE` queries. Without that index, those queries scan the table and log a warning once per index. Initialization refuses a declared index whose name ends in `__i`.
+- A `lookup` into a whole table whose `otherKey` names a declared index matches the entries of that index, in one instance and with `CROSS_INSTANCE` alike, and answers each document once. A compound index takes the local field as one key, a list of its values in field order. A `multi` index matches each element of the field it indexes.
 - The primary key is the `_id` field, which all instances of a table share. An insert of an `_id` that any instance already uses throws a `DuplicateKeyError` on `_id`.
 - RethinkDB cannot enforce unique secondary indexes. Schema initialization refuses a table that declares an index with `unique: true`, and the error names the schema, the table, and the index.
 - Schema initialization creates the missing databases, tables, and indexes. It makes up to five attempts, and it waits for the indexes before the schema accepts queries.

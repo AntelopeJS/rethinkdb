@@ -95,16 +95,9 @@ export function allocateArgNumber() {
 
 /** A query nested in another: the right side of a union, join or lookup, or a query in a value. */
 export interface SubQuery {
-  readonly schemaId: string;
-  readonly tableName: string;
   buildTerm(): TermJson;
-  isSimpleTable(): boolean;
   externalLookup(otherKey: string, local: TermJson): TermJson | undefined;
-  scopedLookup(
-    otherKey: string,
-    local: TermJson,
-    predicate: TermJson,
-  ): TermJson | undefined;
+  indexedLookup(otherKey: string, local: TermJson): TermJson | undefined;
 }
 
 /** Decodes the stages of a query nested in what `context` decodes. */
