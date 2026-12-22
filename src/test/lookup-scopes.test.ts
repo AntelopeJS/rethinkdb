@@ -97,7 +97,6 @@ const PRODUCTS: Product[] = [
   },
 ];
 
-/** One lookup: the index, the bundle's key, and the ids of every product it answers. */
 type Case = [
   otherKey: "_id" | keyof typeof INDEXES,
   key: Key | undefined,

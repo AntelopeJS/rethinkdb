@@ -427,8 +427,9 @@ export class SelectionQuery {
 
   /**
    * The rows of this whole table or instance a lookup matches for the key or list of keys `local`,
-   * each once and in the order of a scan, by the primary key or by the entries of the index
-   * `otherKey`; undefined when a stage follows the table or neither has that name.
+   * in the order of a scan, by the primary key or by the entries of the index `otherKey`; undefined
+   * when a stage follows the table or neither has that name. A list answers each row once; a single
+   * key repeats a row whose `multi` index entries hold it twice, and a lookup takes the first row.
    */
   public indexedLookup(
     otherKey: string,
