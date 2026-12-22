@@ -22,7 +22,8 @@ interface Product {
   sku?: Key;
   name: string;
   tenant_id?: string;
-  pair?: string;
+  byName?: never;
+  pair?: never;
   tags?: string | string[];
 }
 
@@ -31,13 +32,14 @@ interface Bundle {
   key?: Key | Key[];
 }
 
-type Field = "_id" | "sku" | "pair" | "tags";
+type Field = "_id" | "sku" | "byName" | "pair" | "tags";
 
 const schema = new Schema<{ products: Product; bundles: Bundle }>(SCHEMA_ID, {
   products: {
-    fields: { sku: "string", name: "string", pair: "string", tags: "string" },
+    fields: { sku: "string", name: "string", tags: "string" },
     indexes: {
       sku: {},
+      byName: { fields: ["name"] },
       pair: { fields: ["sku", "name"] },
       tags: { multi: true },
     },
@@ -57,7 +59,6 @@ function ProductsOf(prefix: string): Product[] {
     const product: Product = {
       _id: `${prefix}${position}`,
       name: `name-${position}`,
-      pair: text,
       tags: position % 2 === 0 ? text : [text, "s7"],
     };
     if (sku !== undefined) {
@@ -70,6 +71,9 @@ function ProductsOf(prefix: string): Product[] {
 const KEYS = {
   "a single id": "p17",
   "a single sku": "s17",
+  "a name": "name-17",
+  "a pair of sku and name": ["s17", "name-17"],
+  "a list of tags": ["s30", "s22"],
   "an unknown key": "nothing",
   "an id of another instance only": "q17",
   "a null field": null,
@@ -163,11 +167,21 @@ describe("lookup into a table scoped to one instance", () => {
     ["sku", "a single sku", 6],
     ["sku", "a list of skus", 24],
     ["sku", "an unknown key", 0],
+    ["byName", "a name", 1],
+    ["pair", "a pair of sku and name", 1],
+    ["pair", "an unknown key", 0],
+    ["tags", "a single sku", 6],
+    ["tags", "a list of tags", 12],
   ] as const) {
     it(`reads the documents ${field} matches for ${name}, not the whole instance`, async () => {
       const start = await DocumentsRead();
-      await LookedUp(name, field);
+      const found = await LookedUp(name, field);
       const read = (await DocumentsRead()) - start;
+      const rows = [found ?? []].flat();
+      assert.equal(
+        rows.length,
+        Array.isArray(found) ? matches : Math.min(matches, 1),
+      );
       assert.ok(
         read <= matches * READS_PER_MATCH,
         `read ${read} documents for ${matches} matches`,
@@ -178,8 +192,6 @@ describe("lookup into a table scoped to one instance", () => {
   for (const [field, mistake] of [
     ["_id", "a duplicate, a refused key or another instance's id"],
     ["sku", "rows grouped by key, a duplicate or a refused key"],
-    ["pair", "the entries of the compound index of that name"],
-    ["tags", "the entries of the multi index of that name"],
   ] as const) {
     it(`answers by ${field} the rows of a scan in its order, not ${mistake}`, async () => {
       for (const name of Object.keys(KEYS)) {

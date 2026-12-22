@@ -9,6 +9,8 @@ import { Logger } from "../../utils/logger";
 import {
   allocateArgNumber,
   GetAllKeys,
+  IsListTerm,
+  LookupKeys,
   ReadPath,
   TENANT_ID_FIELD,
 } from "./utils";
@@ -19,9 +21,9 @@ export const REBUILD_INDEX_SUFFIX = "__rebuild";
 const RESERVED_INDEX_SUFFIXES = [INSTANCE_INDEX_SUFFIX, REBUILD_INDEX_SUFFIX];
 const ARRAY_TYPE_NAME = "ARRAY";
 const TEXT_TYPE_NAME = "STRING";
-const PLAIN_TYPE_NAMES = ["NUMBER", "BOOL"];
-/** Text every primary key read accepts: at most 126 bytes, none of them NUL. */
-const PRIMARY_KEY_TEXT = "^[\\x01-\\x7f]{0,126}$";
+const PLAIN_TYPE_NAMES = ["NUMBER", "BOOL", "PTYPE<TIME>"];
+/** Text every primary key read accepts: no NUL and at most 126 bytes, a character taking up to 4. */
+const PRIMARY_KEY_TEXT = "^(?:[\\x01-\\x7f]{0,126}|[^\\x00]{0,31})$";
 
 type TermBuilder = (value: TermJson) => TermJson;
 
@@ -164,14 +166,6 @@ function readsOwnField(
   );
 }
 
-/** Whether an index holds one key per document, the value of the top-level field it is named after. */
-export function holdsOwnField(
-  indexName: string,
-  definition: IndexDefinition,
-): boolean {
-  return !definition.multi && readsOwnField(indexName, definition);
-}
-
 function buildGlobalIndexFunction(
   indexName: string,
   definition: IndexDefinition,
@@ -298,15 +292,11 @@ function buildIndexMatch(
   ];
 }
 
-/**
- * Builds a filter predicate matching the entries a declared index would hold,
- * for cross-instance reads on an index that does not exist unprefixed.
- */
-export function buildIndexScanPredicate(
+/** Builds a filter predicate matching the entries a declared index would hold. */
+export function buildIndexPredicate(
   index: DeclaredIndex,
   matches: TermBuilder,
 ): TermJson {
-  warnUnindexedCrossInstance(index);
   return buildFunction((row) => buildIndexMatch(row, index, matches));
 }
 
@@ -337,6 +327,24 @@ export function buildIndexScanValues(
   return [TermType.FILTER, [entries, isPresent]];
 }
 
+/**
+ * The keys of an index a lookup reads for its local field: the field itself for a compound index,
+ * whose keys are lists, else each element of a list. A field that is not a list is no key of a
+ * compound index, unless it is `multi` and so holds each of its fields' values.
+ */
+export function buildLookupKeys(
+  definition: IndexDefinition,
+  local: TermJson,
+): TermJson {
+  if (!isCompound(definition)) {
+    return LookupKeys(local);
+  }
+  const key: TermJson = [TermType.MAKE_ARRAY, [local]];
+  return definition.multi
+    ? key
+    : [TermType.BRANCH, [IsListTerm(local), key, [TermType.MAKE_ARRAY, []]]];
+}
+
 /** A read of every key of `keys`, a term answering a list, in the order the server returns them. */
 export function readKeys(keys: TermJson): IndexedRead {
   return {
@@ -352,7 +360,8 @@ export function readKeys(keys: TermJson): IndexedRead {
 
 /**
  * Whether a key of `keys` may be one an index read refuses or never finds while a filter
- * compares it: null, an object, a list, or, for the primary key, text it cannot store.
+ * compares it: null, an object, a list holding a list or either of those, or, for the primary key,
+ * any list or text it cannot store.
  */
 export function hasUnreadableKey(keys: TermJson, isPrimary: boolean): TermJson {
   const isUnreadable = buildFunction((key) => {
@@ -367,7 +376,10 @@ export function hasUnreadableKey(keys: TermJson, isPrimary: boolean): TermJson {
     ];
     return [TermType.NOT, [[TermType.BRANCH, [isText, isStorable, isPlain]]]];
   });
-  return [TermType.CONTAINS, [keys, isUnreadable]];
+  const scalars: TermJson = isPrimary
+    ? keys
+    : [TermType.CONCAT_MAP, [keys, buildFunction(LookupKeys)]];
+  return [TermType.CONTAINS, [scalars, isUnreadable]];
 }
 
 /**
@@ -391,8 +403,9 @@ export function buildIndexedRead(
       key: (value) => value,
     });
   }
+  warnUnindexedCrossInstance(target);
   return [
     TermType.FILTER,
-    [target.source, buildIndexScanPredicate(target, read.matches)],
+    [target.source, buildIndexPredicate(target, read.matches)],
   ];
 }

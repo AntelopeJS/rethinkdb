@@ -11,12 +11,19 @@ import { SelectionStageHandlerOf } from "./selection-stages";
 import { ExternalDatabaseName, GetOptions, IsExternal } from "../../config";
 import { ExternalReads } from "./external-selection";
 import { RunExternalWrite } from "./external-writes";
-import { FindIndex, IsValidInstance, WaitForSchemaReady } from "./schema";
+import {
+  FindIndex,
+  HasCrossInstanceIndex,
+  IsValidInstance,
+  WaitForSchemaReady,
+} from "./schema";
 import {
   buildIndexedRead,
+  buildIndexPredicate,
   buildInstanceScope,
+  buildLookupKeys,
   hasUnreadableKey,
-  holdsOwnField,
+  isCompound,
   type IndexedRead,
   readKeys,
 } from "./indexes";
@@ -27,7 +34,6 @@ import {
   IsListTerm,
   IsObject,
   IsTermJson,
-  LookupKeys,
   PRIMARY_KEY_FIELD,
   type QueryStage,
   TENANT_ID_FIELD,
@@ -420,71 +426,74 @@ export class SelectionQuery {
   }
 
   /**
-   * The rows of this whole instance that `predicate`, a lookup's filter, matches for the key or
-   * list of keys `local`, read by the primary key or the index on `otherKey` and answered in the
-   * order of a filter; undefined when a stage follows the table or no index holds that field.
+   * The rows of this whole table or instance a lookup matches for the key or list of keys `local`,
+   * in the order of a scan, by the primary key or by the entries of the index `otherKey`; undefined
+   * when a stage follows the table or neither has that name. A list answers each row once; a single
+   * key repeats a row whose `multi` index entries hold it twice, and a lookup takes the first row.
    */
-  public scopedLookup(
+  public indexedLookup(
     otherKey: string,
     local: TermJson,
-    predicate: TermJson,
   ): TermJson | undefined {
-    const isWholeInstance =
-      this.isScopedTenant() &&
+    const isWholeTable =
+      !this.external &&
       this.resultType === "table" &&
       this.streamStages.length === 0;
-    if (!isWholeInstance) {
+    if (!isWholeTable) {
       return undefined;
     }
+    const { schemaId, tableName } = this;
+    const declared = FindIndex(schemaId, tableName, otherKey);
+    const isIndexed = this.isScopedTenant()
+      ? declared !== undefined || otherKey === PRIMARY_KEY_FIELD
+      : HasCrossInstanceIndex(schemaId, tableName, otherKey);
+    if (!isIndexed) {
+      return (
+        declared &&
+        this.selectByIndex(otherKey, readKeys(buildLookupKeys(declared, local)))
+      );
+    }
+    const definition = declared ?? {};
+    const keys = buildLookupKeys(definition, local);
+    const predicate = buildIndexPredicate(
+      { schemaId, tableName, indexName: otherKey, definition },
+      readKeys(keys).matches,
+    );
     const scan: TermJson = [TermType.FILTER, [this.term, predicate]];
-    const keys = LookupKeys(local);
-    const distinctKeys: TermJson = [TermType.DISTINCT, [keys]];
     if (otherKey === PRIMARY_KEY_FIELD) {
+      const distinctKeys: TermJson = [TermType.DISTINCT, [keys]];
       const rows = this.selectByIndex(undefined, readKeys(distinctKeys));
       return [TermType.BRANCH, [hasUnreadableKey(keys, true), scan, rows]];
     }
-    const definition = FindIndex(this.schemaId, this.tableName, otherKey);
-    if (!definition || !holdsOwnField(otherKey, definition)) {
-      return undefined;
-    }
+    const rows = this.selectByIndex(otherKey, readKeys(keys));
+    const isOneEntryPerRow = isCompound(definition) && !definition.multi;
     return [
       TermType.BRANCH,
       [
         hasUnreadableKey(keys, false),
         scan,
-        IsListTerm(local),
-        this.selectInScanOrder(
-          this.selectByIndex(otherKey, readKeys(distinctKeys)),
-          predicate,
-        ),
-        this.selectByIndex(otherKey, readKeys(keys)),
+        isOneEntryPerRow ? false : IsListTerm(local),
+        this.selectInScanOrder(rows, predicate),
+        rows,
       ],
     ];
   }
 
   /**
    * The rows of `selection` read again by primary key: a read of several index keys groups its rows
-   * by key, a filter does not. `predicate` drops a row updated between the two reads.
+   * by key and repeats a row several entries match, a filter does neither. `predicate` drops a row
+   * updated between the two reads.
    */
   private selectInScanOrder(
     selection: TermJson,
     predicate: TermJson,
   ): TermJson {
     const ids: TermJson = [
-      TermType.COERCE_TO,
-      [[TermType.BRACKET, [selection, PRIMARY_KEY_FIELD]], "array"],
+      TermType.DISTINCT,
+      [[TermType.BRACKET, [selection, PRIMARY_KEY_FIELD]]],
     ];
     const rows = this.selectByIndex(undefined, readKeys(ids));
     return [TermType.FILTER, [rows, predicate]];
-  }
-
-  public isSimpleTable(): boolean {
-    return (
-      !this.external &&
-      !this.isScopedTenant() &&
-      Array.isArray(this.term) &&
-      this.term[0] === TermType.TABLE
-    );
   }
 
   public getContext(): DecodingContext {

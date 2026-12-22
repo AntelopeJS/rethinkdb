@@ -3,22 +3,18 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
 import {
-  buildIndexScanPredicate,
   buildIndexScanValues,
   type DeclaredIndex,
-  isCompound,
   warnUnindexedCrossInstance,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
 import {
   allocateArgNumber,
   type DecodingContext,
-  GetAllKeys,
   LookupKeys,
   type QueryStage,
   ReadPath,
   StageNamed,
-  type SubQuery,
 } from "./utils";
 
 /** The table a stream's stages read, by schema and table name. */
@@ -239,7 +235,6 @@ function handleLookup(
   const lookup = StageNamed(stage, "lookup");
   const rightStages = buildRightStages(lookup);
   const rightQuery = context.subQuery(rightStages);
-  const rightTerm = rightQuery.buildTerm();
   const { localKey, otherKey } = lookup.options;
 
   const mapArgId = allocateArgNumber();
@@ -251,7 +246,8 @@ function handleLookup(
 
   const lookupResult =
     rightQuery.externalLookup(otherKey, localField) ??
-    buildLookupSelection(rightQuery, rightTerm, otherKey, localField);
+    rightQuery.indexedLookup(otherKey, localField) ??
+    buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
   const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
 
   const isArray: TermJson = [TermType.TYPE_OF, [localField]];
@@ -286,39 +282,18 @@ function handleLookup(
   }
 }
 
-function buildLookupSelection(
-  rightQuery: SubQuery,
+/** The rows of `rightTerm` whose field `otherKey` holds one of the keys in `localField`. */
+function buildFieldLookup(
   rightTerm: TermJson,
   otherKey: string,
   localField: TermJson,
 ): TermJson {
-  const { schemaId, tableName } = rightQuery;
-  const isSimpleTable = rightQuery.isSimpleTable();
-  const definition = FindIndex(schemaId, tableName, otherKey);
-  const keys: TermJson =
-    definition && isCompound(definition)
-      ? [TermType.MAKE_ARRAY, [localField]]
-      : LookupKeys(localField);
-  if (isSimpleTable && HasCrossInstanceIndex(schemaId, tableName, otherKey)) {
-    return GetAllKeys(rightTerm, keys, { index: otherKey });
-  }
-  const matchesLocal = (value: TermJson): TermJson => [
+  const keys = LookupKeys(localField);
+  const predicate = rowFunction((row) => [
     TermType.CONTAINS,
-    [keys, value],
-  ];
-  const predicate =
-    isSimpleTable && definition
-      ? buildIndexScanPredicate(
-          { schemaId, tableName, indexName: otherKey, definition },
-          matchesLocal,
-        )
-      : rowFunction((row) => matchesLocal(ReadPath(row, otherKey)));
-  return (
-    rightQuery.scopedLookup(otherKey, localField, predicate) ?? [
-      TermType.FILTER,
-      [rightTerm, predicate],
-    ]
-  );
+    [keys, ReadPath(row, otherKey)],
+  ]);
+  return [TermType.FILTER, [rightTerm, predicate]];
 }
 
 function handleGroup(
