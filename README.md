@@ -107,6 +107,11 @@ To use the driver directly instead, add `@antelopejs/interface-rethinkdb` and re
 - The primary key is the `_id` field, which all instances of a table share. An insert of an `_id` that any instance already uses throws a `DuplicateKeyError` on `_id`.
 - RethinkDB cannot enforce unique secondary indexes. Schema initialization refuses a table that declares an index with `unique: true`, and the error names the schema, the table, and the index.
 - Schema initialization creates the missing databases, tables, and indexes. It makes up to five attempts, and it waits for the indexes before the schema accepts queries.
+- Several processes can initialize one schema at the same time through one server and end with one table per name. RethinkDB can still create two tables with one name in three cases. In each case, let one process finish its first start before you start the others:
+  - A process is killed while it creates a table and another process creates the same table.
+  - The account may not write `rethinkdb.table_config`. To give it that right, run `r.db("rethinkdb").table("table_config").grant("<user>", { read: true, write: true })`.
+  - The processes connect to different servers of one cluster. The database itself can then be duplicated too.
+- The module never drops or merges tables. When a database already holds two tables with one name, RethinkDB refuses every query on that name as ambiguous, and schema initialization fails until you remove or rename one of the two by hand.
 - When schema initialization fails or refuses a schema, the module logs the error and every query on that schema fails with the same message. The project keeps running.
 
 Initialization builds every missing index at boot, so a boot that adds indexes to a large table takes longer. The module never drops an index. Drop an index you no longer need by hand, for example `r.db("<schema>").table("<table>").indexDrop("<name>")`. [`CHANGELOG.md`](CHANGELOG.md) records when the index layout changed.
