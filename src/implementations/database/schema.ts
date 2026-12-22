@@ -152,11 +152,12 @@ export function GetIndex(
   return { fields: [indexId] };
 }
 
-export function IsValidInstance(
-  schemaId: string,
-  instanceId: string | undefined,
-): boolean {
-  return existingInstances.get(schemaId)?.has(instanceId ?? "") ?? false;
+/** The default instance (`""`) needs no `createInstance`; a named instance does. */
+export function IsValidInstance(schemaId: string, instanceId: string): boolean {
+  return (
+    instanceId === "" ||
+    (existingInstances.get(schemaId)?.has(instanceId) ?? false)
+  );
 }
 
 /** Throws unless `instanceId` is a string or undefined, whatever a JavaScript caller passed. */
