@@ -65,15 +65,16 @@ export function ReadPath(row: TermJson, path: string): TermJson {
     .reduce<TermJson>((term, key) => [TermType.BRACKET, [term, key]], row);
 }
 
+/** A term answering whether `value` is a list. */
+export function IsListTerm(value: TermJson): TermJson {
+  return [TermType.EQ, [[TermType.TYPE_OF, [value]], "ARRAY"]];
+}
+
 /** The keys a lookup's local field holds: each element of a list, or the field itself. */
 export function LookupKeys(local: TermJson): TermJson {
   return [
     TermType.BRANCH,
-    [
-      [TermType.EQ, [[TermType.TYPE_OF, [local]], "ARRAY"]],
-      local,
-      [TermType.MAKE_ARRAY, [local]],
-    ],
+    [IsListTerm(local), local, [TermType.MAKE_ARRAY, [local]]],
   ];
 }
 
@@ -99,6 +100,11 @@ export interface SubQuery {
   buildTerm(): TermJson;
   isSimpleTable(): boolean;
   externalLookup(otherKey: string, local: TermJson): TermJson | undefined;
+  scopedLookup(
+    otherKey: string,
+    local: TermJson,
+    predicate: TermJson,
+  ): TermJson | undefined;
 }
 
 /** Decodes the stages of a query nested in what `context` decodes. */

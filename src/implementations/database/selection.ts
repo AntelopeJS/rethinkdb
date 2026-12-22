@@ -15,14 +15,19 @@ import { FindIndex, IsValidInstance, WaitForSchemaReady } from "./schema";
 import {
   buildIndexedRead,
   buildInstanceScope,
+  hasUnreadableKey,
+  holdsOwnField,
   type IndexedRead,
+  readKeys,
 } from "./indexes";
 import {
   allocateArgNumber,
   DecodingContext,
   IsList,
+  IsListTerm,
   IsObject,
   IsTermJson,
+  LookupKeys,
   PRIMARY_KEY_FIELD,
   type QueryStage,
   TENANT_ID_FIELD,
@@ -412,6 +417,65 @@ export class SelectionQuery {
       schemaId: this.schemaId,
       tableName: this.tableName,
     }).term;
+  }
+
+  /**
+   * The rows of this whole instance that `predicate`, a lookup's filter, matches for the key or
+   * list of keys `local`, read by the primary key or the index on `otherKey` and answered in the
+   * order of a filter; undefined when a stage follows the table or no index holds that field.
+   */
+  public scopedLookup(
+    otherKey: string,
+    local: TermJson,
+    predicate: TermJson,
+  ): TermJson | undefined {
+    const isWholeInstance =
+      this.isScopedTenant() &&
+      this.resultType === "table" &&
+      this.streamStages.length === 0;
+    if (!isWholeInstance) {
+      return undefined;
+    }
+    const scan: TermJson = [TermType.FILTER, [this.term, predicate]];
+    const keys = LookupKeys(local);
+    const distinctKeys: TermJson = [TermType.DISTINCT, [keys]];
+    if (otherKey === PRIMARY_KEY_FIELD) {
+      const rows = this.selectByIndex(undefined, readKeys(distinctKeys));
+      return [TermType.BRANCH, [hasUnreadableKey(keys, true), scan, rows]];
+    }
+    const definition = FindIndex(this.schemaId, this.tableName, otherKey);
+    if (!definition || !holdsOwnField(otherKey, definition)) {
+      return undefined;
+    }
+    return [
+      TermType.BRANCH,
+      [
+        hasUnreadableKey(keys, false),
+        scan,
+        IsListTerm(local),
+        this.selectInScanOrder(
+          this.selectByIndex(otherKey, readKeys(distinctKeys)),
+          predicate,
+        ),
+        this.selectByIndex(otherKey, readKeys(keys)),
+      ],
+    ];
+  }
+
+  /**
+   * The rows of `selection` read again by primary key: a read of several index keys groups its rows
+   * by key, a filter does not. `predicate` drops a row updated between the two reads.
+   */
+  private selectInScanOrder(
+    selection: TermJson,
+    predicate: TermJson,
+  ): TermJson {
+    const ids: TermJson = [
+      TermType.COERCE_TO,
+      [[TermType.BRACKET, [selection, PRIMARY_KEY_FIELD]], "array"],
+    ];
+    const rows = this.selectByIndex(undefined, readKeys(ids));
+    return [TermType.FILTER, [rows, predicate]];
   }
 
   public isSimpleTable(): boolean {
