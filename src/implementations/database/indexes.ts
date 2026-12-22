@@ -6,13 +6,22 @@ import type {
 } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../utils/logger";
-import { allocateArgNumber, ReadPath, TENANT_ID_FIELD } from "./utils";
+import {
+  allocateArgNumber,
+  GetAllKeys,
+  ReadPath,
+  TENANT_ID_FIELD,
+} from "./utils";
 
 const INSTANCE_INDEX_SUFFIX = "__i";
 /** Suffix of the index schema initialization builds beside a stale one before swapping it in. */
 export const REBUILD_INDEX_SUFFIX = "__rebuild";
 const RESERVED_INDEX_SUFFIXES = [INSTANCE_INDEX_SUFFIX, REBUILD_INDEX_SUFFIX];
 const ARRAY_TYPE_NAME = "ARRAY";
+const TEXT_TYPE_NAME = "STRING";
+const PLAIN_TYPE_NAMES = ["NUMBER", "BOOL"];
+/** Text every primary key read accepts: at most 126 bytes, none of them NUL. */
+const PRIMARY_KEY_TEXT = "^[\\x01-\\x7f]{0,126}$";
 
 type TermBuilder = (value: TermJson) => TermJson;
 
@@ -144,13 +153,30 @@ function buildOwnFieldFunction(field: string): TermJson {
   return buildFunction((row) => [TermType.GET_FIELD, [row, field]]);
 }
 
+/** Whether an index reads exactly the top-level field it is named after. */
+function readsOwnField(
+  indexName: string,
+  definition: IndexDefinition,
+): boolean {
+  const fields = indexedFields(indexName, definition);
+  return (
+    fields.length === 1 && fields[0] === indexName && !indexName.includes(".")
+  );
+}
+
+/** Whether an index holds one key per document, the value of the top-level field it is named after. */
+export function holdsOwnField(
+  indexName: string,
+  definition: IndexDefinition,
+): boolean {
+  return !definition.multi && readsOwnField(indexName, definition);
+}
+
 function buildGlobalIndexFunction(
   indexName: string,
   definition: IndexDefinition,
 ): TermJson {
-  const fields = indexedFields(indexName, definition);
-  const readsOwnName = fields.length === 1 && fields[0] === indexName;
-  if (readsOwnName && !indexName.includes(".")) {
+  if (readsOwnField(indexName, definition)) {
     return buildOwnFieldFunction(indexName);
   }
   return buildFunction((row) => buildIndexValue(row, indexName, definition));
@@ -309,6 +335,39 @@ export function buildIndexScanValues(
   ];
   const isPresent = buildFunction((entry) => [TermType.NE, [entry, null]]);
   return [TermType.FILTER, [entries, isPresent]];
+}
+
+/** A read of every key of `keys`, a term answering a list, in the order the server returns them. */
+export function readKeys(keys: TermJson): IndexedRead {
+  return {
+    lookup: (source, { index, key }) =>
+      GetAllKeys(
+        source,
+        [TermType.MAP, [keys, buildFunction(key)]],
+        index === undefined ? undefined : { index },
+      ),
+    matches: (value) => [TermType.CONTAINS, [keys, value]],
+  };
+}
+
+/**
+ * Whether a key of `keys` may be one an index read refuses or never finds while a filter
+ * compares it: null, an object, a list, or, for the primary key, text it cannot store.
+ */
+export function hasUnreadableKey(keys: TermJson, isPrimary: boolean): TermJson {
+  const isUnreadable = buildFunction((key) => {
+    const type: TermJson = [TermType.TYPE_OF, [key]];
+    const isText: TermJson = [TermType.EQ, [type, TEXT_TYPE_NAME]];
+    const isStorable: TermJson = isPrimary
+      ? [TermType.NE, [[TermType.MATCH, [key, PRIMARY_KEY_TEXT]], null]]
+      : true;
+    const isPlain: TermJson = [
+      TermType.CONTAINS,
+      [[TermType.MAKE_ARRAY, PLAIN_TYPE_NAMES], type],
+    ];
+    return [TermType.NOT, [[TermType.BRANCH, [isText, isStorable, isPlain]]]];
+  });
+  return [TermType.CONTAINS, [keys, isUnreadable]];
 }
 
 /**

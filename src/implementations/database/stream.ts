@@ -313,7 +313,12 @@ function buildLookupSelection(
           matchesLocal,
         )
       : rowFunction((row) => matchesLocal(ReadPath(row, otherKey)));
-  return [TermType.FILTER, [rightTerm, predicate]];
+  return (
+    rightQuery.scopedLookup(otherKey, localField, predicate) ?? [
+      TermType.FILTER,
+      [rightTerm, predicate],
+    ]
+  );
 }
 
 function handleGroup(
