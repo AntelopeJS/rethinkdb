@@ -21,10 +21,15 @@ import {
 import { type IndexPlan, planIndexes } from "./index-state";
 import {
   INSTANCE_REGISTRY_TABLE,
+  IsText,
   IsTextList,
   PRIMARY_KEY_FIELD,
 } from "./utils";
 
+const TABLE_CONFIG: TermJson = [
+  TermType.TABLE,
+  [[TermType.DB, ["rethinkdb"]], "table_config"],
+];
 const ALREADY_EXISTS_PATTERN = /already exists/;
 const INITIALIZATION_ATTEMPTS = 5;
 const INITIAL_RETRY_DELAY_MS = 200;
@@ -60,19 +65,56 @@ export async function ensureDatabase(dbName: string) {
   }
 }
 
+async function tryInsertTableConfig(
+  dbName: string,
+  name: string,
+): Promise<boolean> {
+  const insertion: TermJson = [
+    TermType.INSERT,
+    [TABLE_CONFIG, { db: dbName, name, primary_key: PRIMARY_KEY_FIELD }],
+  ];
+  try {
+    const refusal: unknown = await executeTermJson([
+      TermType.DEFAULT,
+      [[TermType.BRACKET, [insertion, "first_error"]], null],
+    ]);
+    return (
+      refusal === null ||
+      (IsText(refusal) && ALREADY_EXISTS_PATTERN.test(refusal))
+    );
+  } catch (error) {
+    if (
+      isRethinkDBError(error) &&
+      error.type === RethinkDBErrorType.PERMISSION_ERROR
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * RethinkDB runs the writes to `rethinkdb.table_config` one at a time, while
+ * two concurrent `tableCreate` calls for one name both create a table. So
+ * `tableCreate` only runs once the server refused the insert, never after a
+ * lost connection: the server may still be creating the table then.
+ */
+async function createTable(dbName: string, name: string) {
+  if (await tryInsertTableConfig(dbName, name)) {
+    return;
+  }
+  await createIfMissing([
+    TermType.TABLE_CREATE,
+    [[TermType.DB, [dbName]], name],
+    { primary_key: PRIMARY_KEY_FIELD },
+  ]);
+}
+
 async function ensureTables(dbName: string, tableNames: string[]) {
   const db: TermJson = [TermType.DB, [dbName]];
   const existing = await listNames([TermType.TABLE_LIST, [db]]);
   const missing = tableNames.filter((name) => !existing.includes(name));
-  await Promise.all(
-    missing.map((name) =>
-      createIfMissing([
-        TermType.TABLE_CREATE,
-        [db, name],
-        { primary_key: PRIMARY_KEY_FIELD },
-      ]),
-    ),
-  );
+  await Promise.all(missing.map((name) => createTable(dbName, name)));
   await executeTermJson([TermType.WAIT, [db]]);
 }
 
