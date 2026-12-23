@@ -1,12 +1,14 @@
 import { r } from "rethinkdb-ts";
 import { expect } from "chai";
+import type { Stream } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type ErpTables, Native, RegisterErp } from "./erp";
+import { type ErpRow, type ErpTables, Native, RegisterErp } from "./erp";
 import { AdminConnection, CLIENT_DATABASE } from "./fixture";
 
 const TABLE = "shipments";
 const PRIMARY_KEY = "code";
+const CUSTOMERS = "customers";
 const CARRIERS = ["air", "rail", "road"];
 const SHIPMENT_COUNT = 900;
 const LANE_EVERY = 10;
@@ -54,12 +56,14 @@ async function dropShipments() {
   }
 }
 
-async function listEveryPageWhileRowsGrow(field: string): Promise<string[]> {
+async function listEveryPageWhileRowsGrow(
+  read: () => Stream<ErpRow>,
+  field: string,
+  total: number,
+): Promise<string[]> {
   const listed: string[] = [];
-  for (let offset = 0; offset < SHIPMENT_COUNT; offset += PAGE_SIZE) {
-    const ids: string[] = await shipments
-      .instance()
-      .table(TABLE)
+  for (let offset = 0; offset < total; offset += PAGE_SIZE) {
+    const ids: string[] = await read()
       .orderBy(field)
       .slice(offset, PAGE_SIZE)
       .key("_id")
@@ -91,6 +95,10 @@ describe("pages of external rows that share the sorted value", function () {
           },
           indexes: {},
         },
+        [CUSTOMERS]: {
+          fields: { _id: "string", id: "string", name: "string" },
+          indexes: {},
+        },
       },
       "erp-sorted-pages",
     );
@@ -102,10 +110,26 @@ describe("pages of external rows that share the sorted value", function () {
     ["lane", "an index that leaves most rows out"],
   ]) {
     it(`hold each row once, sorted on ${sort}, when a write lands between two pages`, async () => {
-      const listed = await listEveryPageWhileRowsGrow(field);
+      const listed = await listEveryPageWhileRowsGrow(
+        () => shipments.instance().table(TABLE),
+        field,
+        SHIPMENT_COUNT,
+      );
       expect(new Set(listed).size, "distinct rows listed").to.equal(
         SHIPMENT_COUNT,
       );
     });
   }
+
+  it("hold each row of a union of tables with different primary keys once, when a write lands between two pages", async () => {
+    const instance = shipments.instance();
+    const customers = instance.table(CUSTOMERS);
+    const total = SHIPMENT_COUNT + (await customers.count().run());
+    const listed = await listEveryPageWhileRowsGrow(
+      () => instance.table(TABLE).union(customers),
+      "carrier",
+      total,
+    );
+    expect(new Set(listed).size, "distinct rows listed").to.equal(total);
+  });
 });

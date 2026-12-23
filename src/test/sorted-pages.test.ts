@@ -13,29 +13,42 @@ interface Ticket {
   status: string;
   queue: string;
   note: string;
+  agent?: string;
+}
+
+interface Agent {
+  _id: string;
+  queue: string;
 }
 
 type Direction = "asc" | "desc";
 
 const SCHEMA_ID = "test-sorted-pages";
 const TABLE = "tickets";
+const AGENTS = "agents";
 const INSTANCES = ["north", "south"];
 const STATUSES = ["closed", "open", "open", "open", "open"];
 const QUEUES = ["billing", "sales", "support"];
 const TICKETS_PER_INSTANCE = 600;
+const AGENT_QUEUES = ["billing", "billing", "sales", "sales"];
 const PAGE_SIZE = 50;
 const NOTE_LENGTH = 2000;
 const SUITE_TIMEOUT_MS = 120_000;
 
-const schema = new Schema<{ [TABLE]: Ticket }>(SCHEMA_ID, {
+const schema = new Schema<{ [TABLE]: Ticket; [AGENTS]: Agent }>(SCHEMA_ID, {
   [TABLE]: {
     fields: { status: "string", queue: "string", note: "string" },
     indexes: { status: {} },
   },
+  [AGENTS]: { fields: { queue: "string" }, indexes: {} },
 });
 
 function tickets(instanceId: Parameters<typeof schema.instance>[0]) {
   return schema.instance(instanceId).table(TABLE);
+}
+
+function agents() {
+  return schema.instance("north").table(AGENTS);
 }
 
 const READS = {
@@ -51,7 +64,36 @@ const READS = {
     tickets("north")
       .filter((ticket) => ticket.key("status").eq("open"))
       .map((ticket) => ticket.merge({ status: "listed" })),
+  "a union": () => tickets("north").union(tickets("south")),
+  "a filtered union of an index key and a union": () =>
+    tickets("north")
+      .getAll("open", "status")
+      .union(
+        tickets("south").union(tickets("north").getAll("closed", "status")),
+      )
+      .filter((ticket) => ticket.key("queue").ne("support")),
+  "a join": () =>
+    tickets("north")
+      .join(
+        agents(),
+        (ticket, agent) => ticket.key("queue").eq(agent.key("queue")),
+        (ticket, agent) =>
+          ticket.merge({ agent: agent.key("_id").default("") }),
+      )
+      .cast<Ticket>(),
+  "an inner join of a few rows with many": () =>
+    agents()
+      .joinInner(
+        tickets("north"),
+        (agent, ticket) => ticket.key("queue").ne(agent.key("queue")),
+        (agent, ticket) => ticket.merge({ agent: agent.key("_id") }),
+      )
+      .cast<Ticket>(),
 } satisfies Record<string, () => Stream<Ticket>>;
+
+function listedKey({ _id, agent }: Ticket): string {
+  return `${_id} ${agent}`;
+}
 
 async function seedTickets() {
   await tickets(CROSS_INSTANCE).delete().run();
@@ -94,6 +136,10 @@ describe("Pages of rows that share the sorted value", function () {
     for (const instanceId of INSTANCES) {
       await schema.createInstance(instanceId).run();
     }
+    await agents().delete().run();
+    await agents()
+      .insert(AGENT_QUEUES.map((queue) => ({ queue })))
+      .run();
   });
   beforeEach(async () => {
     mock.method(Logger, "Warn", () => undefined);
@@ -102,6 +148,7 @@ describe("Pages of rows that share the sorted value", function () {
   afterEach(() => mock.restoreAll());
   after(async () => {
     await tickets(CROSS_INSTANCE).delete().run();
+    await agents().delete().run();
     for (const instanceId of INSTANCES) {
       await schema.destroyInstance(instanceId).run();
     }
@@ -110,14 +157,14 @@ describe("Pages of rows that share the sorted value", function () {
   for (const [name, read] of Object.entries(READS)) {
     for (const direction of ["asc", "desc"] as const) {
       it(`hold each row of ${name} once, sorted ${direction}, when a write lands between two pages`, async () => {
-        const expected = (await read().run()).map((ticket) => ticket._id);
+        const expected = (await read().run()).map(listedKey);
         const listed = await listEveryPageWhileRowsGrow(
           read,
           direction,
           expected.length,
         );
 
-        const distinct = new Set(listed.map((ticket) => ticket._id));
+        const distinct = new Set(listed.map(listedKey));
         assert.equal(
           distinct.size,
           expected.length,
