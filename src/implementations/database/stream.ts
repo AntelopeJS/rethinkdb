@@ -8,6 +8,7 @@ import {
   warnUnindexedCrossInstance,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
+import { InKeyOrder } from "./key-order";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -17,8 +18,10 @@ import {
   StageNamed,
 } from "./utils";
 
-/** The table a stream's stages read, by schema and table name. */
-type StreamTable = Pick<DeclaredIndex, "schemaId" | "tableName">;
+export type StreamTable = Pick<DeclaredIndex, "schemaId" | "tableName"> & {
+  primaryKey: string;
+  isWritten: boolean;
+};
 
 type StreamStageHandler = (
   prev: TermJson,
@@ -375,7 +378,7 @@ function buildNonIndexedOrderBy(
   const indexFields = index.fields ?? [indexName];
   const fields = indexFields.map((field) => [
     direction,
-    [rowFunction((row) => ReadPath(row, field))],
+    [field.includes(".") ? rowFunction((row) => ReadPath(row, field)) : field],
   ]);
 
   if (fields.length === 1) {
@@ -393,7 +396,7 @@ function handleOrderBy(
   prev: TermJson,
   stage: QueryStage,
   _context: DecodingContext,
-  { schemaId, tableName }: StreamTable,
+  { schemaId, tableName, primaryKey, isWritten }: StreamTable,
 ): TermJson {
   const { options } = StageNamed(stage, "orderBy");
   const indexName = options.index;
@@ -407,7 +410,7 @@ function handleOrderBy(
     warnUnindexedCrossInstance({ schemaId, tableName, indexName, definition });
   }
   return buildNonIndexedOrderBy(
-    prev,
+    isWritten ? prev : InKeyOrder(prev, primaryKey),
     indexName,
     schemaId,
     tableName,

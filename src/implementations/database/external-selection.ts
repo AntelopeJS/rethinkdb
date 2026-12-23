@@ -6,6 +6,7 @@ import { executeBounded, executeTermJson } from "../../connection";
 import { ExternalDatabaseName, GetOptions } from "../../config";
 import type { ExternalTable, KeyClass } from "./external-descriptor";
 import { Func, KeyExpression, KeyValue, Normalized } from "./external-read";
+import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
   GetAllKeys,
@@ -277,7 +278,13 @@ export class ExternalReads {
       ? ordered
       : [
           TermType.UNION,
-          [ordered, this.unindexed(term, this.table.indexes[native] ?? [])],
+          [
+            ordered,
+            this.unindexed(
+              InKeyOrder(term, this.table.primaryKey),
+              this.table.indexes[native] ?? [],
+            ),
+          ],
           { interleave: false },
         ];
   }

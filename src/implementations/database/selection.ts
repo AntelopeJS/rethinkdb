@@ -4,7 +4,7 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import type { WriteDocument } from "@antelopejs/interface-database/common";
 
-import { applyStreamStages } from "./stream";
+import { applyStreamStages, type StreamTable } from "./stream";
 import { executeBounded, executeTermJson } from "../../connection";
 import { IsWriteResult } from "../../write-result";
 import { SelectionStageHandlerOf } from "./selection-stages";
@@ -222,7 +222,7 @@ export class SelectionQuery {
         this.term,
         streamStages,
         this.context,
-        { schemaId: this.schemaId, tableName: this.tableName },
+        this.streamTable(writeStage !== undefined),
         this.singleElement,
       );
       this.term = result.term;
@@ -235,6 +235,15 @@ export class SelectionQuery {
     if (writeStage) {
       this.applySelectionStage(writeStage);
     }
+  }
+
+  private streamTable(isWritten: boolean): StreamTable {
+    return {
+      schemaId: this.schemaId,
+      tableName: this.tableName,
+      primaryKey: this.external?.table.primaryKey ?? PRIMARY_KEY_FIELD,
+      isWritten,
+    };
   }
 
   private applySelectionStage(stage: QueryStage) {
@@ -419,10 +428,9 @@ export class SelectionQuery {
     if (!source || this.resultType !== "table") {
       return undefined;
     }
-    return applyStreamStages(source, this.streamStages, this.context, {
-      schemaId: this.schemaId,
-      tableName: this.tableName,
-    }).term;
+    const table = this.streamTable(false);
+    return applyStreamStages(source, this.streamStages, this.context, table)
+      .term;
   }
 
   /**
