@@ -1,11 +1,27 @@
 # Changelog
 
-## Unreleased
+## v1.10.12
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.11...v1.10.12)
 
 ### ⚠️ Upgrade notes
 
 - A `lookup` into one instance by the name of a declared index now matches the entries of that index, as `CROSS_INSTANCE` does. Before, it compared the document's field of that name, so it found nothing by a compound index or an index named differently from its field, and it missed the documents that hold the key inside a list of a `multi` index. If an index shares its name with a field it does not index, rename the index to keep matching that field.
 - A `CROSS_INSTANCE` `lookup` by `_id` or by an index declared `crossInstance` now answers each document once, as other lookups do, instead of once per matching key or `multi` entry. It no longer throws on a list that holds `null`.
+
+### 🩹 Fixes
+
+- **lookup:** Read the entries of the index in one instance and across instances ([#180](https://github.com/AntelopeJS/rethinkdb/pull/180))
+- **database:** Accept the default instance without createInstance ([#181](https://github.com/AntelopeJS/rethinkdb/pull/181))
+- **order-by:** Keep rows that share the sorted value in one order between pages ([#183](https://github.com/AntelopeJS/rethinkdb/pull/183))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#182](https://github.com/AntelopeJS/rethinkdb/pull/182))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
 
 ## v1.10.11
 
