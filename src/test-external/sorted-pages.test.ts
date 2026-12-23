@@ -16,7 +16,6 @@ const SUITE_TIMEOUT_MS = 60_000;
 
 let shipments: Schema<ErpTables>;
 
-/** A row of the client's; one in `LANE_EVERY` holds `lane`, the field its index reads. */
 function shipment(position: number) {
   const row = {
     [PRIMARY_KEY]: `shipment-${(position * 7) % SHIPMENT_COUNT}`,
@@ -55,8 +54,7 @@ async function dropShipments() {
   }
 }
 
-/** The `_id` of the rows of every page, whose rows the client grows after each page. */
-async function listEveryPage(field: string): Promise<string[]> {
+async function listEveryPageWhileRowsGrow(field: string): Promise<string[]> {
   const listed: string[] = [];
   for (let offset = 0; offset < SHIPMENT_COUNT; offset += PAGE_SIZE) {
     const ids: string[] = await shipments
@@ -104,7 +102,7 @@ describe("pages of external rows that share the sorted value", function () {
     ["lane", "an index that leaves most rows out"],
   ]) {
     it(`hold each row once, sorted on ${sort}, when a write lands between two pages`, async () => {
-      const listed = await listEveryPage(field);
+      const listed = await listEveryPageWhileRowsGrow(field);
       expect(new Set(listed).size, "distinct rows listed").to.equal(
         SHIPMENT_COUNT,
       );

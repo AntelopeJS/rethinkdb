@@ -1,7 +1,8 @@
 import { expect } from "chai";
+import type { Stream } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type ErpTables, Native, RegisterErp } from "./erp";
+import { type ErpRow, type ErpTables, Native, RegisterErp } from "./erp";
 import { CustomerId } from "./fixture";
 
 const ID = "lookup-by-list";
@@ -12,11 +13,15 @@ function Customers() {
   return erp.instance().table("customers");
 }
 
-async function LookedUp(tags: string[], otherKey: string) {
+async function LookedUp(
+  tags: string[],
+  otherKey: string,
+  source: Stream<ErpRow> = Customers(),
+) {
   await Native((table) => table("customers").insert({ id: ID, tags }));
   const found = await Customers()
     .get(ID)
-    .lookup(Customers(), "tags", otherKey)
+    .lookup(source, "tags", otherKey)
     .run();
   return found?.tags;
 }
@@ -45,5 +50,11 @@ describe("lookup of an external field holding a list of keys", () => {
     const emails = ["user2@example.com", "user1@example.com"];
     const rows = await LookedUp(emails, "email");
     expect(rows).to.have.deep.members(await PlainReads());
+  });
+
+  it("replaces the list with every row a native index finds in a sorted table, not only one key's", async () => {
+    const emails = ["user2@example.com", "user1@example.com"];
+    const rows = await LookedUp(emails, "email", Customers().orderBy("name"));
+    expect(rows).to.deep.equal(await PlainReads());
   });
 });

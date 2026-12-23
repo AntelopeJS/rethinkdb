@@ -68,8 +68,7 @@ async function seedTickets() {
   }
 }
 
-/** The rows of every page of `read`, whose rows a write grows after each page, on a field no read sorts on. */
-async function listEveryPage(
+async function listEveryPageWhileRowsGrow(
   read: () => Stream<Ticket>,
   direction: Direction,
   total: number,
@@ -112,7 +111,11 @@ describe("Pages of rows that share the sorted value", function () {
     for (const direction of ["asc", "desc"] as const) {
       it(`hold each row of ${name} once, sorted ${direction}, when a write lands between two pages`, async () => {
         const expected = (await read().run()).map((ticket) => ticket._id);
-        const listed = await listEveryPage(read, direction, expected.length);
+        const listed = await listEveryPageWhileRowsGrow(
+          read,
+          direction,
+          expected.length,
+        );
 
         const distinct = new Set(listed.map((ticket) => ticket._id));
         assert.equal(
@@ -129,4 +132,14 @@ describe("Pages of rows that share the sorted value", function () {
       });
     }
   }
+
+  it("still take a write when several keys of an index select the sorted rows", async () => {
+    const updated = await tickets("north")
+      .getAll(["open", "closed"], "status")
+      .orderBy("queue")
+      .slice(0, PAGE_SIZE)
+      .update({ note: "seen" })
+      .run();
+    assert.equal(updated, PAGE_SIZE);
+  });
 });
