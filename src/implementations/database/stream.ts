@@ -19,7 +19,6 @@ import {
 } from "./utils";
 
 export type StreamTable = Pick<DeclaredIndex, "schemaId" | "tableName"> & {
-  primaryKey: string;
   isWritten: boolean;
 };
 
@@ -396,7 +395,7 @@ function handleOrderBy(
   prev: TermJson,
   stage: QueryStage,
   _context: DecodingContext,
-  { schemaId, tableName, primaryKey, isWritten }: StreamTable,
+  { schemaId, tableName, isWritten }: StreamTable,
 ): TermJson {
   const { options } = StageNamed(stage, "orderBy");
   const indexName = options.index;
@@ -410,7 +409,7 @@ function handleOrderBy(
     warnUnindexedCrossInstance({ schemaId, tableName, indexName, definition });
   }
   return buildNonIndexedOrderBy(
-    isWritten ? prev : InKeyOrder(prev, primaryKey),
+    isWritten ? prev : InKeyOrder(prev),
     indexName,
     schemaId,
     tableName,

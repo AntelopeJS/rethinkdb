@@ -241,7 +241,6 @@ export class SelectionQuery {
     return {
       schemaId: this.schemaId,
       tableName: this.tableName,
-      primaryKey: this.external?.table.primaryKey ?? PRIMARY_KEY_FIELD,
       isWritten,
     };
   }

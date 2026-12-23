@@ -280,10 +280,7 @@ export class ExternalReads {
           TermType.UNION,
           [
             ordered,
-            this.unindexed(
-              InKeyOrder(term, this.table.primaryKey),
-              this.table.indexes[native] ?? [],
-            ),
+            this.unindexed(InKeyOrder(term), this.table.indexes[native] ?? []),
           ],
           { interleave: false },
         ];

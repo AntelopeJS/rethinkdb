@@ -50,6 +50,17 @@ export function GetExternalTable(
   return table;
 }
 
+/** The primary key of the database's table `tableName`: `_id`, or the external table's own. */
+export function PrimaryKeyOf(tableName: string): string {
+  const tables = [...externalTables.values()].flatMap((schema) =>
+    Object.values(schema),
+  );
+  return (
+    tables.find(({ table }) => table === tableName)?.primaryKey ??
+    PRIMARY_KEY_FIELD
+  );
+}
+
 export const Schemas = {
   /**
    * Registers a schema and never rejects, since the consumer's `Schema` constructor drops the
