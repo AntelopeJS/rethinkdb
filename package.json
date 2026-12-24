@@ -51,7 +51,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.6",
+    "@antelopejs/interface-database": "https://pkg.pr.new/@antelopejs/interface-database@2f9abbb",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "chai": "^6.0.0",
     "reflect-metadata": "^0.2.2",

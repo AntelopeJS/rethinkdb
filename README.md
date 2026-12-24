@@ -108,6 +108,7 @@ To use the driver directly instead, add `@antelopejs/interface-rethinkdb` and re
 - An `orderBy` keeps the documents that share the sorted value in one order, so the pages of `orderBy(...).slice(...)` hold each document once even when another query updates other fields of the listed documents between two pages. They come in `_id` order. After a `between` or a `getAll` by index, the order of the index or of the keys comes before `_id`. After a `union`, the documents of the first source come first. After a `join`, the order of the left documents comes first, then the order of the right ones.
 - The primary key is the `_id` field, which all instances of a table share. An insert of an `_id` that any instance already uses throws a `DuplicateKeyError` on `_id`.
 - RethinkDB cannot enforce unique secondary indexes. Schema initialization refuses a table that declares an index with `unique: true`, and the error names the schema, the table, and the index.
+- RethinkDB has no transaction over several documents, so the module refuses `instance.batch(...)` before its first query.
 - Schema initialization creates the missing databases, tables, and indexes. It makes up to five attempts, and it waits for the indexes before the schema accepts queries.
 - Several processes can initialize one schema at the same time through one server and end with one table per name. RethinkDB can still create two tables with one name in three cases. In each case, let one process finish its first start before you start the others:
   - A process is killed while it creates a table and another process creates the same table.
@@ -129,12 +130,12 @@ Initialization builds every missing index at boot, so a boot that adds indexes t
 
 <!-- antelopejs-docs-compat:start -->
 
-| Package                                  | Supported | Tested with |
-| ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.5`     |
-| `@antelopejs/interface-database`         | `~0.4.6`  | `0.4.6`     |
-| `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
-| `@antelopejs/interface-rethinkdb`        | `~0.1.0`  | `0.1.3`     |
+| Package                                  | Supported                                                   | Tested with                                                 |
+| ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| `@antelopejs/interface-core`             | `~0.5.1`                                                    | `0.5.5`                                                     |
+| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` |
+| `@antelopejs/interface-database-catalog` | `~0.1.1`                                                    | `0.1.2`                                                     |
+| `@antelopejs/interface-rethinkdb`        | `~0.1.0`                                                    | `0.1.3`                                                     |
 
 <!-- antelopejs-docs-compat:end -->
 
