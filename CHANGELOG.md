@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.10.13
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.12...v1.10.13)
+
+### 🩹 Fixes
+
+- **order-by:** Keep tied rows of a union or a join in one order between pages ([#184](https://github.com/AntelopeJS/rethinkdb/pull/184))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.12
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.11...v1.10.12)
