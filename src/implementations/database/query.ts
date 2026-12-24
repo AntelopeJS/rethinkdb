@@ -2,6 +2,7 @@ import assert from "node:assert";
 import type { Cursor } from "rethinkdb-ts/lib/response/cursor";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atomic";
+import { BatchQueries } from "@antelopejs/interface-database/batch";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
@@ -60,6 +61,11 @@ const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
     "instance",
     async (schemaId, stages): Promise<any> => {
       await WaitForSchemaReady(schemaId);
+      if (BatchQueries(stages)) {
+        throw new Error(
+          "A batch is not supported on RethinkDB, which has no transaction over several documents: run its queries one by one. Nothing of the batch is stored",
+        );
+      }
       if (stages.some((stage) => stage.stage === "atomicMutation")) {
         if (IsExternal()) {
           const table = stages[2];
