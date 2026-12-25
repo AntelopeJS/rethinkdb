@@ -4,10 +4,15 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { DecodeFunction, DecodeValue } from "./expression";
 import { type IndexedRead, indexOptions } from "./indexes";
+import { WithoutInstance } from "./instance-writes";
 import type { SelectionQuery } from "./selection";
 import { allocateArgNumber, type QueryStage, StageNamed } from "./utils";
 
 type SelectionStageHandler = (query: SelectionQuery, stage: QueryStage) => void;
+
+function updateChanges(query: SelectionQuery, changes: TermJson): TermJson {
+  return query.isScopedTenant() ? WithoutInstance(changes) : changes;
+}
 
 const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
   [
@@ -119,7 +124,7 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         ]);
         query.setNewValue([
           TermType.FUNC,
-          [[TermType.MAKE_ARRAY, [argId]], body],
+          [[TermType.MAKE_ARRAY, [argId]], updateChanges(query, body ?? null)],
         ]);
         return;
       }
@@ -128,7 +133,8 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         query.setInsertRawArgs(document);
         return;
       }
-      query.setNewValue(DecodeValue(document, query.getContext().unbound()));
+      const changes = DecodeValue(document, query.getContext().unbound());
+      query.setNewValue(updateChanges(query, changes));
     },
   ],
   [
