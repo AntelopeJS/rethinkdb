@@ -67,8 +67,8 @@
     "eslint-plugin-perfectionist": "^5.11.0",
     "knip": "^6.34.0",
     "lefthook": "^2.2.2",
-    "oxfmt": "^0.81.0",
-    "oxlint": "1.96.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "1.99.0",
     "oxlint-tsgolint": "^7.0.2001",
     "release-it": "^21.0.0",
     "release-it-changelogen": "^0.1.0",
@@ -77,6 +77,9 @@
   },
   "optionalDependencies": {
     "@antelopejs/interface-rethinkdb": "~0.1.0"
+  },
+  "engines": {
+    "node": ">=24"
   },
   "packageManager": "pnpm@10.34.10",
   "antelopeJs": {
