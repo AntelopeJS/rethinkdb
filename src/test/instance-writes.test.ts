@@ -52,6 +52,21 @@ const WRITES: [string, (key: string) => Query<number>][] = [
   ["a replace", (key) => owner.get(key).replace(PATCH)],
 ];
 
+const INSERTS: [string, (key: string) => Query<string[]>][] = [
+  [
+    "a document read from a row",
+    (key) => owner.insert(owner.get(key).key("patch")),
+  ],
+  [
+    "a list that holds a document read from a row",
+    (key) => owner.insert([owner.get(key).key("patch")]),
+  ],
+  [
+    "the documents of a query",
+    () => owner.insert(owner.map((note) => note.key("patch"))),
+  ],
+];
+
 async function insertNote(patch: NoteRecord["patch"] = PATCH) {
   const key = randomUUID();
   await owner.insert({ _id: key, title: "draft", patch }).run();
@@ -78,6 +93,29 @@ describe("A write on one instance that names a tenant_id", () => {
     it(`keeps the document in its instance for ${name}`, async () => {
       const key = await insertNote();
       assert.equal(await write(key).run(), 1);
+      const stored = await owner.get(key).run();
+      assert.equal(stored?.title, "written");
+      assert.equal(stored.tenant_id, "owner");
+      assert.deepEqual(await other.run(), []);
+    });
+  }
+
+  for (const [name, insert] of INSERTS) {
+    it(`stores ${name} in its instance`, async () => {
+      const key = await insertNote();
+      const [inserted] = await insert(key).run();
+      const stored = await owner.get(inserted).run();
+      assert.equal(stored?.title, "written");
+      assert.equal(stored.tenant_id, "owner");
+      assert.deepEqual(await other.run(), []);
+    });
+  }
+
+  for (const conflict of ["update", "replace"] as const) {
+    it(`keeps the row that an insert with conflict ${conflict} computes in its instance`, async () => {
+      const key = await insertNote();
+      const written = owner.map((note) => note.merge(PATCH));
+      await owner.insert(written, { conflict }).run();
       const stored = await owner.get(key).run();
       assert.equal(stored?.title, "written");
       assert.equal(stored.tenant_id, "owner");

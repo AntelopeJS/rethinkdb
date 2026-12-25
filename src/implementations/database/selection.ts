@@ -333,10 +333,10 @@ export class SelectionQuery {
           : documents,
       ];
     }
-    if (IsObject(value) && !Array.isArray(value)) {
-      return { ...value, [TENANT_ID_FIELD]: tenantId };
+    if (Array.isArray(value)) {
+      return [TermType.MERGE, [value, { [TENANT_ID_FIELD]: tenantId }]];
     }
-    return value;
+    return IsObject(value) ? { ...value, [TENANT_ID_FIELD]: tenantId } : value;
   }
 
   public getTableTerm(): TermJson {
