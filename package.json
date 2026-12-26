@@ -1,6 +1,6 @@
 {
   "name": "@antelopejs/rethinkdb",
-  "version": "1.10.13",
+  "version": "1.10.14",
   "description": "RethinkDB backend for AntelopeJS, implementing the Database and RethinkDB interfaces with rethinkdb-ts",
   "keywords": [
     "antelopejs",

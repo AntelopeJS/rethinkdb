@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.10.14
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.13...v1.10.14)
+
+### 🩹 Fixes
+
+- **database:** Check a row's instance when an insert or an update writes it ([#187](https://github.com/AntelopeJS/rethinkdb/pull/187))
+- **insert:** Store a computed document in the instance of the query ([#188](https://github.com/AntelopeJS/rethinkdb/pull/188))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#186](https://github.com/AntelopeJS/rethinkdb/pull/186))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.13
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.12...v1.10.13)
