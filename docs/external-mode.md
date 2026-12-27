@@ -73,7 +73,9 @@ one type without `_id`. Queries, counts, and aggregations work on that table. `g
 `_id`, and writes are refused.
 
 `get`, `getAll`, and `between` by `_id` or by a declared index read the primary index of the table,
-or its own index over the same fields. An `orderBy` that comes first sorts by such an index too.
+or its own index over the same fields. An `orderBy` that comes first sorts by such an index too,
+unless it is a `multi` index. When the table has no such index, the read scans the table, and a dot
+in a field of the declared index steps into a nested object.
 Every later stage compares the declared values, so a filter scans the table, as any ReQL `filter`
 does.
 

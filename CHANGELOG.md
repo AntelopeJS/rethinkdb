@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### ⚠️ Upgrade notes
+
+- `cursor()` and `for await` now reject with the server's error when it refuses the query. Before, they ended as if there were no rows.
+- `nth()` past the end of a stream answers `undefined` instead of rejecting.
+- `group()` by a declared index groups by the fields the index reads. A compound index gives the mapper an object of its fields.
+
 ## v1.10.14
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.13...v1.10.14)
