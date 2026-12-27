@@ -37,6 +37,9 @@ type SchemaStageHandler = (
   stages: QueryStage[],
 ) => Promise<any>;
 
+/** The terminal stage of `instance.batch(...)`, on the import path `batch` of the interface. */
+const BATCH_STAGE: string = "batch";
+
 /**
  * The lifecycle stages on an external instance, whose tables have no instances: creating or
  * destroying one is refused rather than recorded nowhere, and the list of them is empty.
@@ -60,6 +63,11 @@ const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
     "instance",
     async (schemaId, stages): Promise<any> => {
       await WaitForSchemaReady(schemaId);
+      if (stages.at(-1)?.stage === BATCH_STAGE) {
+        throw new Error(
+          "A batch is not supported on RethinkDB, which has no transaction over several documents: run its queries one by one. Nothing of the batch is stored",
+        );
+      }
       if (stages.some((stage) => stage.stage === "atomicMutation")) {
         if (IsExternal()) {
           const table = stages[2];
