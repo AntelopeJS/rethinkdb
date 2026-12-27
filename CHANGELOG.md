@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### ⚠️ Upgrade notes
+
+- `cursor()` and `for await` on an insert, an update, a replace or a delete now reject. Before, they dropped the write without an error. Run a write with `run()`.
+- `changes().run()` now rejects, and so does `RunQuery` of `@antelopejs/interface-rethinkdb` on a change feed. Before, both answered the first batch and left the feed open on the server. Iterate `changes()` instead.
+- `destroyInstance(null)` from JavaScript now rejects. Before, it deleted every row of the default instance.
+
 ## v1.10.14
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.13...v1.10.14)
