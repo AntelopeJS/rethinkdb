@@ -250,7 +250,8 @@ export class ExternalReads {
 
   /**
    * An `orderBy` that comes first, on the primary key or a native index, sorts the table by that
-   * index before normalizing; undefined when it cannot.
+   * index before normalizing; undefined when it cannot. A `multi` index cannot: it holds a row once
+   * per element.
    */
   public indexedOrder(
     schemaId: string,
@@ -265,7 +266,7 @@ export class ExternalReads {
     const native = this.isPrimary(index)
       ? this.table.primaryKey
       : this.nativeIndex(schemaId, index);
-    if (!native) {
+    if (!native || this.table.multiIndexes.includes(native)) {
       return undefined;
     }
     const indexValue =

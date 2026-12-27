@@ -411,7 +411,8 @@ function buildNonIndexedOrderBy(
 }
 
 /**
- * Orders by an index only when it is a `crossInstance` index on a table term.
+ * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
+ * one holds a document once per element.
  * A scoped orderBy stays unindexed: an index would drop documents missing the
  * field.
  */
@@ -426,7 +427,7 @@ function handleOrderBy(
   const isDescending = options.direction === "desc";
 
   const definition = FindIndex(schemaId, tableName, indexName);
-  if (definition && isTableTerm(prev)) {
+  if (definition && !definition.multi && isTableTerm(prev)) {
     if (definition.crossInstance) {
       return buildIndexedOrderBy(prev, indexName, isDescending);
     }

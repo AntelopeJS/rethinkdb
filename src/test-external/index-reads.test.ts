@@ -97,4 +97,12 @@ describe("reading an external table through its declared indexes", () => {
       ),
     ).to.deep.equal(["p2"]);
   });
+
+  it("sorts by a multi index with each row once, not once per element", async () => {
+    expect(Ids(await People().orderBy("tags").run())).to.deep.equal([
+      "p1",
+      "p2",
+      "p3",
+    ]);
+  });
 });
