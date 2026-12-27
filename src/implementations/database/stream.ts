@@ -445,7 +445,7 @@ function handleNth(
   context: DecodingContext,
 ): TermJson {
   const n = DecodeOperand(stage.args[0], context);
-  return [TermType.NTH, [prev, n]];
+  return [TermType.DEFAULT, [[TermType.NTH, [prev, n]], null]];
 }
 
 function buildMappedDistinct(prev: TermJson, field: string): TermJson {
