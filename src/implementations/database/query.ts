@@ -78,7 +78,13 @@ const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
         return runAtomicStages(stages);
       }
       const context = SelectionQuery.newContext();
-      return SelectionQuery.decode(stages, context).run();
+      const query = SelectionQuery.decode(stages, context);
+      if (query.isChangeStream) {
+        throw new Error(
+          "A change feed has no end, so run() cannot answer it: iterate it with cursor() or for await",
+        );
+      }
+      return query.run();
     },
   ],
   [

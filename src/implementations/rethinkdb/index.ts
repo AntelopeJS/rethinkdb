@@ -32,6 +32,9 @@ export async function RunQuery(
     case "Cursor":
       return cursor.toArray();
     default:
-      return results;
+      await cursor.close();
+      throw new Error(
+        "RunQuery reads a query to its end, and a change feed has none: read it with changes() of @antelopejs/interface-database",
+      );
   }
 }
