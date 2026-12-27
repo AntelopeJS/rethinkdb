@@ -100,12 +100,13 @@ function handleKey(
 ): TermJson {
   const [fieldName, defaultValue] = StageNamed(stage, "key").args;
   const field = DecodeValue(fieldName, context);
-  if (defaultValue === undefined) {
+  const fallback = DecodeOperand(defaultValue, context);
+  if (fallback === undefined) {
     return [TermType.BRACKET, [prev, field]];
   }
   const withFallback = (target: TermJson): TermJson => [
     TermType.DEFAULT,
-    [[TermType.BRACKET, [target, field]], defaultValue],
+    [[TermType.BRACKET, [target, field]], fallback],
   ];
   return singleElement
     ? withFallback(prev)
