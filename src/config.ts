@@ -93,7 +93,8 @@ interface ParsedUrl {
 
 /**
  * Reads `rethinkdb://user:password@host:port/database`: the port defaults to 28015 and the user to
- * `admin`, and an empty path names no database. It throws on a URL of another protocol.
+ * `admin`, and an empty path names no database. An IPv6 host loses the brackets a URL puts around it,
+ * which no socket connects to. It throws on a URL of another protocol.
  */
 export function ParseUrl(url: string): ParsedUrl {
   const parsed = new URL(url);
@@ -105,7 +106,7 @@ export function ParseUrl(url: string): ParsedUrl {
   const database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
   return {
     connection: {
-      host: parsed.hostname,
+      host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"),
       port: parsed.port ? Number(parsed.port) : DEFAULT_PORT,
       user: decodeURIComponent(parsed.username) || "admin",
       password: decodeURIComponent(parsed.password),
