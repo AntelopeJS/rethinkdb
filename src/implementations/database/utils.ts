@@ -70,6 +70,9 @@ export function IsListTerm(value: TermJson): TermJson {
   return [TermType.EQ, [[TermType.TYPE_OF, [value]], "ARRAY"]];
 }
 
+/** The most bytes of a text the server stores as a primary key. */
+export const PRIMARY_KEY_BYTES = 127;
+
 /** The keys a lookup's local field holds: each element of a list, or the field itself. */
 export function LookupKeys(local: TermJson): TermJson {
   return [

@@ -13,7 +13,13 @@ interface Person {
   tags: string[];
   friends: string[];
   likes: string[];
+  digest: unknown;
+  source: unknown;
 }
+
+const ACCENTED_ID = "é".repeat(63);
+const LONGEST_ID = "k".repeat(127);
+const DIGEST = Buffer.from("digest");
 
 let connection: Connection;
 let schema: Schema<{ [TABLE]: Person }>;
@@ -36,6 +42,7 @@ describe("reading an external table through its declared indexes", () => {
       .indexCreate("lowered", [r.row("name").downcase(), r.row("age")])
       .run(connection);
     await table.indexCreate("tags", { multi: true }).run(connection);
+    await table.indexCreate("digest").run(connection);
     await table.indexWait().run(connection);
     await table
       .insert([
@@ -44,12 +51,14 @@ describe("reading an external table through its declared indexes", () => {
           name: "Ada",
           age: 3,
           tags: ["x", "y"],
-          friends: ["p2", "p2", null, "p3", "z".repeat(200)],
+          friends: ["p2", "p2", null, "p3", "z".repeat(200), "a\0b"],
           likes: ["x", "y"],
           address: { city: "Paris" },
         },
         { id: "p2", name: "Bob", age: 4, tags: [], address: { city: "Lyon" } },
         { id: "p3", name: "Cy", age: 5 },
+        { id: ACCENTED_ID, friends: [LONGEST_ID], digest: DIGEST },
+        { id: LONGEST_ID, friends: [ACCENTED_ID], source: DIGEST },
       ])
       .run(connection);
     schema = new Schema("erp_index_reads", {
@@ -62,12 +71,15 @@ describe("reading an external table through its declared indexes", () => {
           friends: "string[]",
           likes: "string[]",
           address: "object",
+          digest: "any",
+          source: "any",
         },
         indexes: {
           name_age: { fields: ["name", "age"] },
           city: { fields: ["address.city"] },
           name_city: { fields: ["name", "address.city"] },
           tags: { multi: true },
+          digest: {},
         },
       },
     });
@@ -100,9 +112,48 @@ describe("reading an external table through its declared indexes", () => {
 
   it("sorts by a multi index with each row once, not once per element", async () => {
     expect(Ids(await People().orderBy("tags").run())).to.deep.equal([
+      LONGEST_ID,
       "p1",
       "p2",
       "p3",
+      ACCENTED_ID,
     ]);
+  });
+
+  it("looks up a list holding null, a repeated key and a key too long to store, each row once", async () => {
+    const found = await People()
+      .get("p1")
+      .lookup(People(), "friends", "_id")
+      .run();
+    expect(Ids(found.friends)).to.deep.equal(["p2", "p3"]);
+  });
+
+  for (const [from, to] of [
+    [LONGEST_ID, ACCENTED_ID],
+    [ACCENTED_ID, LONGEST_ID],
+  ]) {
+    it(`looks up a key as long as the server stores, ${to.slice(0, 2)}…`, async () => {
+      const found = await People()
+        .get(from)
+        .lookup(People(), "friends", "_id")
+        .run();
+      expect(Ids(found.friends)).to.deep.equal([to]);
+    });
+  }
+
+  it("looks up a binary key of a secondary index", async () => {
+    const found = await People()
+      .get(LONGEST_ID)
+      .lookup(People(), "source", "digest")
+      .run();
+    expect(found).to.have.nested.property("source._id", ACCENTED_ID);
+  });
+
+  it("looks up a row that several keys of a multi index match once", async () => {
+    const found = await People()
+      .get("p1")
+      .lookup(People(), "likes", "tags")
+      .run();
+    expect(Ids(found.likes)).to.deep.equal(["p1"]);
   });
 });
