@@ -31,6 +31,7 @@ import {
   ListInstances,
   WaitForSchemaReady,
 } from "./schema";
+import { WaitForSchemasOf } from "./schema-references";
 
 type SchemaStageHandler = (
   schemaId: string,
@@ -61,8 +62,8 @@ const EXTERNAL_LIFECYCLE_HANDLERS = new Map<string, SchemaStageHandler>([
 const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
   [
     "instance",
-    async (schemaId, stages): Promise<any> => {
-      await WaitForSchemaReady(schemaId);
+    async (_schemaId, stages): Promise<any> => {
+      await WaitForSchemasOf(stages);
       if (stages.at(-1)?.stage === BATCH_STAGE) {
         throw new Error(
           "A batch is not supported on RethinkDB, which has no transaction over several documents: run its queries one by one. Nothing of the batch is stored",
@@ -168,7 +169,7 @@ async function Open(stages: QueryStage[]): Promise<OpenCursor> {
   assert(stages[0]?.stage === "schema", "Expected schema stage");
   const schemaId = stages[0].options?.id;
   assert(schemaId, "Unknown schema");
-  await WaitForSchemaReady(schemaId);
+  await WaitForSchemasOf(stages);
   const query = SelectionQuery.decode(stages, SelectionQuery.newContext());
   const opened = await Opened(query, query.buildTerm());
   opened.cursor.init();
