@@ -4,6 +4,9 @@
 
 ### ⚠️ Upgrade notes
 
+- `cursor()` and `for await` on an insert, an update, a replace or a delete now reject. Before, they dropped the write without an error. Run a write with `run()`.
+- `changes().run()` now rejects, and so does `RunQuery` of `@antelopejs/interface-rethinkdb` on a change feed. Before, both answered the first batch and left the feed open on the server. Iterate `changes()` instead.
+- `destroyInstance(null)` from JavaScript now rejects. Before, it deleted every row of the default instance.
 - `cursor()` and `for await` now reject with the server's error when it refuses the query. Before, they ended as if there were no rows.
 - `nth()` past the end of a stream answers `undefined` instead of rejecting.
 - `group()` by a declared index groups by the fields the index reads. A compound index gives the mapper an object of its fields.

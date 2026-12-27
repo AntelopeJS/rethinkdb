@@ -50,7 +50,10 @@ type TenantContext = { kind: "scoped"; tenantId: string } | { kind: "cross" };
 
 const WRITE_STAGES = new Set(["insert", "update", "replace", "delete"]);
 
-function isWriteResult(resultType: ResultType): resultType is WriteResultType {
+/** Whether a query of this result ends in a write, which only `run` performs: its term is what it writes to. */
+export function isWriteResult(
+  resultType: ResultType,
+): resultType is WriteResultType {
   return WRITE_STAGES.has(resultType);
 }
 const PRE_STREAM_STAGES = new Set([

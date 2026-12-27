@@ -363,14 +363,13 @@ export function DecodeOperand(
 
 function dateToReql(date: Date): TermJson {
   const timeZone = date.getTimezoneOffset();
+  const minutes = Math.abs(timeZone);
   return {
     $reql_type$: "TIME",
     epoch_time: +date / 1000,
-    timezone: `${timeZone <= 0 ? "+" : "-"}${Math.abs(Math.floor(timeZone / 60))
+    timezone: `${timeZone <= 0 ? "+" : "-"}${Math.floor(minutes / 60)
       .toFixed(0)
-      .padStart(2, "0")}:${Math.abs(timeZone % 60)
-      .toFixed(0)
-      .padStart(2, "0")}`,
+      .padStart(2, "0")}:${(minutes % 60).toFixed(0).padStart(2, "0")}`,
   };
 }
 

@@ -11,7 +11,7 @@ import {
   QueryTimeoutError,
   SendQuery,
 } from "../../connection";
-import { SelectionQuery } from "./selection";
+import { isWriteResult, SelectionQuery } from "./selection";
 import { GetOptions, IsExternal } from "../../config";
 import {
   ExternalAtomicRefusal,
@@ -92,7 +92,13 @@ const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
         return runAtomicStages(stages);
       }
       const context = SelectionQuery.newContext();
-      return SelectionQuery.decode(stages, context).run();
+      const query = SelectionQuery.decode(stages, context);
+      if (query.isChangeStream) {
+        throw new Error(
+          "A change feed has no end, so run() cannot answer it: iterate it with cursor() or for await",
+        );
+      }
+      return query.run();
     },
   ],
   [
@@ -187,6 +193,11 @@ async function Open(stages: QueryStage[]): Promise<OpenCursor> {
   assert(schemaId, "Unknown schema");
   await WaitForSchemasOf(stages);
   const query = SelectionQuery.decode(stages, SelectionQuery.newContext());
+  if (isWriteResult(query.resultType)) {
+    throw new Error(
+      `The '${query.resultType}' stage writes, so it cannot be read through a cursor: use run()`,
+    );
+  }
   const opened = await Opened(query, query.buildTerm());
   opened.cursor.init();
   return {

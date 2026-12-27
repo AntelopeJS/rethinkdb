@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { setTimeout as sleep } from "node:timers/promises";
-import { r, type RDatum } from "rethinkdb-ts";
 import { Schema } from "@antelopejs/interface-database";
 import { CloseCursor, ReadCursor } from "@antelopejs/interface-database/query";
 
-import { AdminConnection } from "../test-external/fixture";
+import { FeedsLeftAfter } from "./running-feeds";
 
 const REQ_ID = Number.MAX_SAFE_INTEGER - 1;
 const SETTLE_TIMEOUT_MS = 2000;
-const POLL_INTERVAL_MS = 50;
 const TABLE = "close_while_opening_feed";
 
 const schema = new Schema("test-cursor-close-while-opening", {
@@ -25,35 +22,6 @@ function SettlesWithin(pending: Promise<unknown[]>, ms: number) {
     };
     pending.then(settle, settle);
   });
-}
-
-/** The change feed queries on the test table that the server still runs. */
-async function RunningFeeds(): Promise<number> {
-  const connection = await AdminConnection();
-  try {
-    const queries = await r
-      .db("rethinkdb")
-      .table("jobs")
-      .filter({ type: "query" })
-      .map<string>((job: RDatum) => job("info")("query"))
-      .run(connection);
-    return queries.filter(
-      (query) => query.includes(TABLE) && query.includes(".changes("),
-    ).length;
-  } finally {
-    await connection.close();
-  }
-}
-
-/** The change feed queries left on the test table once they had `ms` to stop. */
-async function FeedsLeftAfter(ms: number): Promise<number> {
-  const deadline = Date.now() + ms;
-  let running = await RunningFeeds();
-  while (running > 0 && Date.now() < deadline) {
-    await sleep(POLL_INTERVAL_MS);
-    running = await RunningFeeds();
-  }
-  return running;
 }
 
 describe("CloseCursor while the first read opens the cursor", function () {
@@ -78,7 +46,7 @@ describe("CloseCursor while the first read opens the cursor", function () {
     );
     assert.deepEqual(await read, []);
     assert.equal(
-      await FeedsLeftAfter(SETTLE_TIMEOUT_MS),
+      await FeedsLeftAfter(TABLE, SETTLE_TIMEOUT_MS),
       0,
       "a CloseCursor that drops a cursor still opening without closing it leaves its feed running",
     );
