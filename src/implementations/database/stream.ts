@@ -144,11 +144,19 @@ function handleMapSingle(
   context: DecodingContext,
 ): TermJson {
   const [func] = stage.args;
-  const funcTerm = rowFunction((row) => [
+  return unlessNull(prev, (row) => DecodeFunction(func, context, [row]));
+}
+
+/** What `body` makes of the one value `term` answers, or null when it answers none. */
+function unlessNull(
+  term: TermJson,
+  body: (value: TermJson) => TermJson | undefined,
+): TermJson {
+  const present = rowFunction((value) => [
     TermType.BRANCH,
-    [[TermType.EQ, [row, null]], null, DecodeFunction(func, context, [row])],
+    [[TermType.EQ, [value, null]], null, body(value)],
   ]);
-  return [TermType.FUNCALL, [funcTerm, prev]];
+  return [TermType.FUNCALL, [present, term]];
 }
 
 function handleFilter(
@@ -161,9 +169,19 @@ function handleFilter(
   return [TermType.FILTER, [prev, predicate]];
 }
 
-function handlePluck(prev: TermJson, stage: QueryStage): TermJson {
+function handlePluck(
+  prev: TermJson,
+  stage: QueryStage,
+  _context: DecodingContext,
+  _table: StreamTable,
+  singleElement: boolean,
+): TermJson {
   const [fields] = StageNamed(stage, "pluck").args;
-  return [TermType.PLUCK, [prev, ...fields]];
+  const pluck = (source: TermJson): TermJson => [
+    TermType.PLUCK,
+    [source, ...fields],
+  ];
+  return singleElement ? unlessNull(prev, pluck) : pluck(prev);
 }
 
 function handleWithout(prev: TermJson, stage: QueryStage): TermJson {

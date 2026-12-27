@@ -39,6 +39,17 @@ describe("A single row that is absent", () => {
     );
   });
 
+  it("plucks nothing from a row that does not exist, instead of failing", async () => {
+    assert.equal(await Notes().get("gone").pluck("title").run(), undefined);
+    assert.equal(
+      await Notes().orderBy("rank").nth(2).pluck("title").run(),
+      undefined,
+    );
+    assert.deepEqual(await Notes().get("n1").pluck("title").run(), {
+      title: "first",
+    });
+  });
+
   it("still answers the row at a position the stream has", async () => {
     assert.equal((await Notes().orderBy("rank").nth(1).run())?.title, "second");
   });
