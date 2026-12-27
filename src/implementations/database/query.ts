@@ -59,6 +59,19 @@ const EXTERNAL_LIFECYCLE_HANDLERS = new Map<string, SchemaStageHandler>([
   ["listInstances", () => Promise.resolve([])],
 ]);
 
+/**
+ * Whether the stages wait for the indexes of a schema or of one of its instances. Both wait for the
+ * whole schema, whose registration ends once its indexes are built.
+ */
+function IsIndexWait(stages: QueryStage[]): boolean {
+  const wait = stages.length === 3 ? stages[2] : stages[1];
+  return (
+    stages.length <= 3 &&
+    IsQueryStage(wait, "waitForIndexes") &&
+    (stages.length === 2 || IsQueryStage(stages[1], "instance"))
+  );
+}
+
 const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
   [
     "instance",
@@ -106,6 +119,9 @@ export async function RunQuery(stages: QueryStage[]): Promise<any> {
   const schemaId = stages[0].options?.id;
   assert(schemaId, "Unknown schema");
 
+  if (IsIndexWait(stages)) {
+    return WaitForSchemaReady(schemaId);
+  }
   const next = stages[1]?.stage;
   const external =
     IsExternal() && next ? EXTERNAL_LIFECYCLE_HANDLERS.get(next) : undefined;
