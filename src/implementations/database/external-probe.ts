@@ -72,10 +72,11 @@ const SAMPLE_SIZE = 1000;
 const UUID_TEXT_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SINGLE_FIELD = /return \w+\.getField\("([^"]+)"\); \}/;
-const COMPOUND_FIELDS = /return r\.expr\(\[(.*)\]\); \}/;
+const COMPOUND_FIELDS =
+  /return r\.expr\(\[(r\.row\("[^"]+"\)(?:, r\.row\("[^"]+"\))*)\]\); \}/;
 const ROW_FIELD = /r\.row\("([^"]+)"\)/g;
 
-/** The fields an index definition reads: one `getField`, or an array of `r.row` fields. */
+/** The fields an index definition reads: one `getField`, or an array of `r.row` fields; none for any other function. */
 function IndexFields(query: string): string[] {
   const single = SINGLE_FIELD.exec(query);
   if (single) {

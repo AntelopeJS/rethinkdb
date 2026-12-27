@@ -25,8 +25,6 @@ const SIMPLE_STAGE_MAP = new Map<string, number>([
   ["and", TermType.AND],
   ["or", TermType.OR],
   ["not", TermType.NOT],
-  ["eq", TermType.EQ],
-  ["ne", TermType.NE],
   ["sub", TermType.SUB],
   ["mul", TermType.MUL],
   ["div", TermType.DIV],
@@ -82,6 +80,14 @@ function AddTerm(value: TermJson, operand: TermJson): TermJson {
     : sum;
 }
 
+/** An `undefined` operand asks whether the value is absent: a missing field, which the server refuses to read, or null. */
+function ComparedWith(term: typeof TermType.EQ | typeof TermType.NE) {
+  return (expr: ExpressionBuilder, operand?: TermJson): TermJson =>
+    operand === undefined
+      ? [term, [[TermType.DEFAULT, [expr.value, null]], null]]
+      : [term, [expr.value, operand]];
+}
+
 /** A bound of `during` as a time: a number is milliseconds since the UNIX epoch, as `new Date(n)` reads it. */
 function DuringBound(bound: TermJson): TermJson {
   const time: TermJson = [
@@ -117,6 +123,8 @@ function FilterBody(body: TermJson | undefined): TermJson {
 }
 
 const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
+  ["eq", ComparedWith(TermType.EQ)],
+  ["ne", ComparedWith(TermType.NE)],
   [
     "add",
     (expr, ...operands: TermJson[]) => operands.reduce(AddTerm, expr.value),

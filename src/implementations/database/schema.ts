@@ -90,11 +90,12 @@ async function initializeSchema(schemaId: string, schema: SchemaDefinition) {
   assertNoUniqueIndexes(schemaId, schema);
   await retryWithBackoff(async () => {
     await InitializeSchemaDatabase(schemaId, schema);
-    await hydrateInstances(schemaId);
+    existingInstances.set(schemaId, await readInstances(schemaId));
   });
 }
 
-async function hydrateInstances(schemaId: string) {
+/** The instances the registry of the schema records, those another process created included. */
+async function readInstances(schemaId: string): Promise<Set<string>> {
   const table: TermJson = [
     TermType.TABLE,
     [[TermType.DB, [schemaId]], INSTANCE_REGISTRY_TABLE],
@@ -106,7 +107,7 @@ async function hydrateInstances(schemaId: string) {
       set.add(row.instance_id);
     }
   }
-  existingInstances.set(schemaId, set);
+  return set;
 }
 
 export function WaitForSchemaReady(schemaId: string): Promise<void> {
@@ -169,6 +170,16 @@ export function IsValidInstance(schemaId: string, instanceId: string): boolean {
     instanceId === "" ||
     (existingInstances.get(schemaId)?.has(instanceId) ?? false)
   );
+}
+
+/** Learns the instance `instanceId` from the registry when another process created it. */
+export async function LearnInstance(schemaId: string, instanceId: string) {
+  if (IsValidInstance(schemaId, instanceId)) {
+    return;
+  }
+  if ((await readInstances(schemaId)).has(instanceId)) {
+    existingInstances.get(schemaId)?.add(instanceId);
+  }
 }
 
 /** Throws unless `instanceId` is a string or undefined, whatever a JavaScript caller passed. */
@@ -250,9 +261,5 @@ async function deleteInstanceRows(
 
 export async function ListInstances(schemaId: string): Promise<string[]> {
   await WaitForSchemaReady(schemaId);
-  const set = existingInstances.get(schemaId);
-  if (!set) {
-    return [];
-  }
-  return Array.from(set).filter((id) => id !== "");
+  return [...(await readInstances(schemaId))].filter((id) => id !== "");
 }

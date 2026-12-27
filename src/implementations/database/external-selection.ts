@@ -13,7 +13,9 @@ import {
   IsText,
   IsTextList,
   LookupKeys,
+  PRIMARY_KEY_BYTES,
   type QueryStage,
+  ReadPath,
 } from "./utils";
 
 const ID_FIELD = "_id";
@@ -40,6 +42,52 @@ export function ExternalAtomicRefusal(table: string | undefined): Error {
 /** A decoded key: constant text parsed as the key's type, a runtime value converted on the server. */
 function KeyTerm(key: KeyClass, decoded: TermJson): TermJson {
   return IsText(decoded) ? KeyValue(key, decoded) : KeyExpression(key, decoded);
+}
+
+/** Whether `key` is text the server takes as a primary key: no NUL, and not too long. */
+function IsPrimaryText(key: TermJson): TermJson {
+  return [
+    TermType.AND,
+    [
+      [TermType.NE, [[TermType.MATCH, [key, "^[^\\x00]*$"]], null]],
+      [
+        TermType.LE,
+        [
+          [TermType.COUNT, [[TermType.COERCE_TO, [key, "BINARY"]]]],
+          PRIMARY_KEY_BYTES,
+        ],
+      ],
+    ],
+  ];
+}
+
+function IsOfType(value: TermJson, types: string[]): TermJson {
+  return [
+    TermType.CONTAINS,
+    [
+      [TermType.MAKE_ARRAY, types],
+      [TermType.TYPE_OF, [value]],
+    ],
+  ];
+}
+
+/** The keys of a text or number primary key among `keys`, each once: the server refuses to read the others. */
+function PrimaryKeys(keys: TermJson): TermJson {
+  const isReadable = Func((key) => [
+    TermType.BRANCH,
+    [IsOfType(key, ["STRING"]), IsPrimaryText(key), IsOfType(key, ["NUMBER"])],
+  ]);
+  return [TermType.DISTINCT, [[TermType.FILTER, [keys, isReadable]]]];
+}
+
+/** The keys of a secondary index among `keys`, each once: the server refuses null, a document, and a list of either. */
+function SecondaryKeys(keys: TermJson): TermJson {
+  const isRefused = Func((value) => IsOfType(value, ["NULL", "OBJECT"]));
+  const isReadable = Func((key) => [
+    TermType.NOT,
+    [[TermType.CONTAINS, [LookupKeys(key), isRefused]]],
+  ]);
+  return [TermType.DISTINCT, [[TermType.FILTER, [keys, isReadable]]]];
 }
 
 /**
@@ -181,12 +229,12 @@ export class ExternalReads {
       : matches;
     const value = (row: TermJson): TermJson =>
       fields.length === 1
-        ? [TermType.DEFAULT, [[TermType.BRACKET, [row, fields[0]]], null]]
+        ? [TermType.DEFAULT, [ReadPath(row, fields[0]), null]]
         : [
             TermType.MAKE_ARRAY,
             fields.map((field) => [
               TermType.DEFAULT,
-              [[TermType.BRACKET, [row, field]], null],
+              [ReadPath(row, field), null],
             ]),
           ];
     return [
@@ -249,7 +297,8 @@ export class ExternalReads {
 
   /**
    * An `orderBy` that comes first, on the primary key or a native index, sorts the table by that
-   * index before normalizing; undefined when it cannot.
+   * index before normalizing; undefined when it cannot. A `multi` index cannot: it holds a row once
+   * per element.
    */
   public indexedOrder(
     schemaId: string,
@@ -264,7 +313,7 @@ export class ExternalReads {
     const native = this.isPrimary(index)
       ? this.table.primaryKey
       : this.nativeIndex(schemaId, index);
-    if (!native) {
+    if (!native || this.table.multiIndexes.includes(native)) {
       return undefined;
     }
     const indexValue =
@@ -313,7 +362,10 @@ export class ExternalReads {
     return Normalized(this.table, term, singleElement);
   }
 
-  /** A lookup into this table: by primary key or a native index on the stored rows, then normalized. */
+  /**
+   * A lookup into this table: by primary key or a native index on the stored rows, then normalized.
+   * A list of keys answers each row once, and a key the server refuses to read matches none.
+   */
   public lookup(
     schemaId: string,
     otherKey: string,
@@ -324,18 +376,25 @@ export class ExternalReads {
       const keys =
         key === "array"
           ? [TermType.MAKE_ARRAY, [KeyExpression(key, local)]]
-          : [
+          : PrimaryKeys([
               TermType.MAP,
               [LookupKeys(local), Func((value) => KeyExpression(key, value))],
-            ];
+            ]);
       return this.normalized(GetAllKeys(this.tableTerm(), keys), false);
     }
     const native = this.nativeIndex(schemaId, otherKey);
-    return native
-      ? this.normalized(
-          GetAllKeys(this.tableTerm(), LookupKeys(local), { index: native }),
-          false,
-        )
-      : undefined;
+    if (!native) {
+      return undefined;
+    }
+    const keys = SecondaryKeys(LookupKeys(local));
+    const rows = GetAllKeys(this.tableTerm(), keys, { index: native });
+    if (!this.table.multiIndexes.includes(native)) {
+      return this.normalized(rows, false);
+    }
+    const ids: TermJson = [
+      TermType.DISTINCT,
+      [[TermType.BRACKET, [rows, this.table.primaryKey]]],
+    ];
+    return this.normalized(GetAllKeys(this.tableTerm(), ids), false);
   }
 }

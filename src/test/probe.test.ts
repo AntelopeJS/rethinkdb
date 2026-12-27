@@ -264,6 +264,14 @@ function RefusedCases() {
     expect(answer).to.have.property("message").that.includes("ECONNREFUSED");
   });
 
+  it("connects to the IPv6 address of a URL, instead of looking up its brackets as a name", async () => {
+    const port = await ClosedPort();
+    const answer = await Probe(`rethinkdb://[::1]:${port}/${SHOP}`);
+    expect(answer.outcome).to.equal("unreachable");
+    expect(JSON.stringify(answer)).to.include(`::1:${port}`);
+    expect(JSON.stringify(answer)).to.not.include("[::1]");
+  });
+
   it("answers a server that never speaks as unreachable, once the connect times out", async () => {
     const silent = await SilentServer();
     try {
