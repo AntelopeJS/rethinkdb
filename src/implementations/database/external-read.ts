@@ -10,7 +10,8 @@ import {
   READ_TYPES,
 } from "./external-descriptor";
 
-const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+/** A number as the server or JavaScript prints it, one far from 1 with an exponent. */
+const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/;
 const ID_FIELD = "_id";
 const ARRAY_TYPE = "ARRAY";
 
@@ -171,7 +172,8 @@ function ParseArrayKey(text: string): TermJson {
  */
 export function KeyValue(key: KeyClass, text: string): TermJson {
   if (key === "number") {
-    return NUMBER_TEXT.test(text) ? Number(text) : text;
+    const number = Number(text);
+    return NUMBER_TEXT.test(text) && Number.isFinite(number) ? number : text;
   }
   return key === "array" ? ParseArrayKey(text) : text;
 }
