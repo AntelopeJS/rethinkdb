@@ -3,6 +3,7 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
 import {
+  buildGroupKey,
   buildIndexScanValues,
   type DeclaredIndex,
   warnUnindexedCrossInstance,
@@ -324,7 +325,8 @@ function handleGroup(
   table: StreamTable,
 ): TermJson {
   const group = StageNamed(stage, "group");
-  const field = group.options.index;
+  const { index } = group.options;
+  const definition = GetIndex(table.schemaId, table.tableName, index);
   const [func] = group.args;
   const [argNumbers] = func.args;
 
@@ -363,7 +365,10 @@ function handleGroup(
     [[TermType.MAKE_ARRAY, [mapArgId]], body],
   ];
 
-  const grouped: TermJson = [TermType.GROUP, [prev, field]];
+  const grouped: TermJson = [
+    TermType.GROUP,
+    [prev, buildGroupKey(index, definition)],
+  ];
   const ungrouped: TermJson = [TermType.UNGROUP, [grouped]];
 
   return [TermType.MAP, [ungrouped, mapperFunc]];
