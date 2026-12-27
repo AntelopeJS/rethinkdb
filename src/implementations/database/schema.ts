@@ -211,6 +211,7 @@ export async function DestroyInstance(
   schemaId: string,
   instanceId: string | undefined,
 ): Promise<void> {
+  assertInstanceIdText(instanceId);
   await WaitForSchemaReady(schemaId);
   const id = instanceId ?? "";
   const schema = GetSchema(schemaId);
