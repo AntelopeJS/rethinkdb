@@ -214,6 +214,15 @@ function TakeReceived(cursor: Cursor): unknown[] {
 }
 
 /**
+ * The error the server refused the query of `cursor` with, before any row. `Cursor` keeps it in its
+ * private `lastError` and ends as if the query had no rows.
+ */
+function RefusalOf(cursor: Cursor): Error | undefined {
+  const error: unknown = cursor["lastError"];
+  return error instanceof Error ? error : undefined;
+}
+
+/**
  * Reads the next batch of cursor `reqId`, opening it with `stages` on its first read: the next
  * row and every row of the same server response, or `[]` once the cursor is exhausted or closed.
  */
@@ -252,9 +261,14 @@ export async function ReadCursor(
 
   if (first.done) {
     const expired = entry.expired?.() ?? false;
+    const refusal =
+      cursors.get(reqId) === opening ? RefusalOf(entry.cursor) : undefined;
     Release(reqId, opening, entry);
     if (expired) {
       throw new QueryTimeoutError(entry.timeoutMs ?? 0);
+    }
+    if (refusal) {
+      throw refusal;
     }
     return [];
   }
