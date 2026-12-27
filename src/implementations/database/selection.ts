@@ -11,6 +11,7 @@ import { SelectionStageHandlerOf } from "./selection-stages";
 import { ExternalDatabaseName, GetOptions, IsExternal } from "../../config";
 import { ExternalReads } from "./external-selection";
 import { RunExternalWrite } from "./external-writes";
+import { ConflictWithin } from "./instance-writes";
 import {
   FindIndex,
   HasCrossInstanceIndex,
@@ -300,11 +301,11 @@ export class SelectionQuery {
         `Insert with CROSS_INSTANCE is not supported on table '${this.tableName}'`,
       );
     }
-    let value = this.newValue;
-    if (this.tenant.kind === "scoped") {
-      value = this.stampTenantId(value, this.tenant.tenantId);
-    }
-    const insertOpts = this.conflictMode ? { conflict: this.conflictMode } : {};
+    const { tenantId } = this.tenant;
+    const value = this.stampTenantId(this.newValue, tenantId);
+    const insertOpts = this.conflictMode
+      ? { conflict: ConflictWithin(tenantId, this.conflictMode) }
+      : {};
     const insertTerm: TermJson = [
       TermType.INSERT,
       [this.getTableTerm(), value],
@@ -332,10 +333,10 @@ export class SelectionQuery {
           : documents,
       ];
     }
-    if (IsObject(value) && !Array.isArray(value)) {
-      return { ...value, [TENANT_ID_FIELD]: tenantId };
+    if (Array.isArray(value)) {
+      return [TermType.MERGE, [value, { [TENANT_ID_FIELD]: tenantId }]];
     }
-    return value;
+    return IsObject(value) ? { ...value, [TENANT_ID_FIELD]: tenantId } : value;
   }
 
   public getTableTerm(): TermJson {

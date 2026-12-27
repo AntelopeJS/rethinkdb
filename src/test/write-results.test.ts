@@ -14,6 +14,7 @@ interface WriteRecord {
   first_error?: string;
   stage?: string;
   args?: unknown[];
+  tenant_id?: string;
 }
 
 interface WriteTables {
@@ -42,6 +43,18 @@ describe("Write acknowledgements and scoped primary keys", () => {
     rejectDuplicate,
   );
   it("rejects cross-instance duplicates", rejectCrossInstanceDuplicate);
+  it(
+    "refuses a conflict update onto a row of another instance",
+    refuseCrossInstanceUpdate,
+  );
+  it(
+    "refuses a conflict replace onto a row of another instance",
+    refuseCrossInstanceReplace,
+  );
+  it(
+    "keeps an updated row in its instance, whatever tenant_id the update names",
+    keepUpdatedInstance,
+  );
   it("isolates scoped get writes and reads", isolateScopedGet);
   it("preserves ordinary write-error fields", readErrorFields);
   it("propagates update errors", rejectUpdate);
@@ -88,6 +101,53 @@ async function rejectCrossInstanceDuplicate() {
   );
   assert.equal(await other.get(key).run(), undefined);
   assert.equal((await owner.get(key).run()).value, "private");
+}
+
+async function refuseCrossInstanceUpdate() {
+  await refuseCrossInstanceConflict("update");
+}
+
+async function refuseCrossInstanceReplace() {
+  await refuseCrossInstanceConflict("replace");
+}
+
+async function refuseCrossInstanceConflict(conflict: "update" | "replace") {
+  const key = randomUUID();
+  const own = randomUUID();
+  await owner.insert({ _id: key, value: "private" }).run();
+  await other.insert({ _id: own, value: "original" }).run();
+  const before = await owner.get(key).run();
+  await assert.rejects(
+    other
+      .insert(
+        [
+          { _id: own, value: "upserted" },
+          { _id: key, value: "intruder", stage: "added" },
+        ],
+        { conflict },
+      )
+      .run(),
+    isPrimaryKeyDuplicate,
+  );
+  assert.deepEqual(await owner.get(key).run(), before);
+  assert.equal(await other.get(key).run(), undefined);
+  assert.equal((await other.get(own).run()).value, "upserted");
+}
+
+async function keepUpdatedInstance() {
+  const key = randomUUID();
+  await owner.insert({ _id: key, value: "original" }).run();
+  await owner.get(key).update({ value: "one", tenant_id: "other" }).run();
+  assert.equal((await owner.get(key).run()).value, "one");
+  await owner
+    .get(key)
+    .update((row) => ({
+      value: row.key("value").concat("!"),
+      tenant_id: "other",
+    }))
+    .run();
+  assert.equal((await owner.get(key).run()).value, "one!");
+  assert.equal(await other.get(key).run(), undefined);
 }
 
 async function isolateScopedGet() {

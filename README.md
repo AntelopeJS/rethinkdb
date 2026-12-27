@@ -106,7 +106,8 @@ To use the driver directly instead, add `@antelopejs/interface-rethinkdb` and re
 - Each declared index `<name>` becomes a `<name>__i` index led by the instance. An index declared with `crossInstance: true` also gets an unprefixed `<name>` index for `CROSS_INSTANCE` queries. Without that index, those queries scan the table and log a warning once per index. Initialization refuses a declared index whose name ends in `__i`.
 - A `lookup` into a whole table whose `otherKey` names a declared index matches the entries of that index, in one instance and with `CROSS_INSTANCE` alike, and answers each document once. A compound index takes the local field as one key, a list of its values in field order. A `multi` index matches each element of the field it indexes.
 - An `orderBy` keeps the documents that share the sorted value in one order, so the pages of `orderBy(...).slice(...)` hold each document once even when another query updates other fields of the listed documents between two pages. They come in `_id` order. After a `between` or a `getAll` by index, the order of the index or of the keys comes before `_id`. After a `union`, the documents of the first source come first. After a `join`, the order of the left documents comes first, then the order of the right ones.
-- The primary key is the `_id` field, which all instances of a table share. An insert of an `_id` that any instance already uses throws a `DuplicateKeyError` on `_id`.
+- The primary key is the `_id` field, which all instances of a table share. An insert of an `_id` that any instance already uses throws a `DuplicateKeyError` on `_id`. With a `conflict` option, the insert updates or replaces a document of its own instance, and still throws when another instance uses the `_id`. The other documents of the batch are stored.
+- A write on one instance ignores a `tenant_id` in its document, whether the document is given or computed by the database. An `insert` stores the document in the instance of the query, and an `update` or a `replace` keeps it there. An `update` under `CROSS_INSTANCE` writes the `tenant_id` it names.
 - RethinkDB cannot enforce unique secondary indexes. Schema initialization refuses a table that declares an index with `unique: true`, and the error names the schema, the table, and the index.
 - RethinkDB has no transaction over several documents, so the module refuses `instance.batch(...)` before its first query.
 - Schema initialization creates the missing databases, tables, and indexes. It makes up to five attempts, and it waits for the indexes before the schema accepts queries.
@@ -130,12 +131,12 @@ Initialization builds every missing index at boot, so a boot that adds indexes t
 
 <!-- antelopejs-docs-compat:start -->
 
-| Package                                  | Supported                                                   | Tested with                                                 |
-| ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
-| `@antelopejs/interface-core`             | `~0.5.1`                                                    | `0.5.5`                                                     |
-| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` | `https://pkg.pr.new/@antelopejs/interface-database@2f9abbb` |
-| `@antelopejs/interface-database-catalog` | `~0.1.1`                                                    | `0.1.2`                                                     |
-| `@antelopejs/interface-rethinkdb`        | `~0.1.0`                                                    | `0.1.3`                                                     |
+| Package                                  | Supported | Tested with |
+| ---------------------------------------- | --------- | ----------- |
+| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.6`     |
+| `@antelopejs/interface-database`         | `~0.4.6`  | `0.4.8`     |
+| `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
+| `@antelopejs/interface-rethinkdb`        | `~0.1.0`  | `0.1.3`     |
 
 <!-- antelopejs-docs-compat:end -->
 
@@ -173,6 +174,7 @@ This package belongs to [AntelopeJS](https://github.com/AntelopeJS/antelopejs), 
 | API          | [`interface-api`](https://github.com/AntelopeJS/interface-api) · [`interface-api-util`](https://github.com/AntelopeJS/interface-api-util) · [`interface-data-api`](https://github.com/AntelopeJS/interface-data-api)                                                                                                                                                                                                       | [`api`](https://github.com/AntelopeJS/api)                                                                                                                                                                                                          |
 | Auth         | [`interface-auth`](https://github.com/AntelopeJS/interface-auth)                                                                                                                                                                                                                                                                                                                                                           | [`auth-jwt`](https://github.com/AntelopeJS/auth-jwt)                                                                                                                                                                                                |
 | Database     | [`interface-database`](https://github.com/AntelopeJS/interface-database) · [`interface-database-decorators`](https://github.com/AntelopeJS/interface-database-decorators) · [`interface-database-catalog`](https://github.com/AntelopeJS/interface-database-catalog) · [`interface-mongodb`](https://github.com/AntelopeJS/interface-mongodb) · [`interface-rethinkdb`](https://github.com/AntelopeJS/interface-rethinkdb) | [`postgres`](https://github.com/AntelopeJS/postgres) · [`mysql`](https://github.com/AntelopeJS/mysql) · [`mongodb`](https://github.com/AntelopeJS/mongodb) · **`rethinkdb`**                                                                        |
+| Event store  | [`interface-event-store`](https://github.com/AntelopeJS/interface-event-store)                                                                                                                                                                                                                                                                                                                                             | [`event-store-database`](https://github.com/AntelopeJS/event-store-database) · [`clickhouse`](https://github.com/AntelopeJS/clickhouse)                                                                                                             |
 | Redis        | [`interface-redis`](https://github.com/AntelopeJS/interface-redis) · [`interface-redis-scheduler`](https://github.com/AntelopeJS/interface-redis-scheduler)                                                                                                                                                                                                                                                                | [`redis`](https://github.com/AntelopeJS/redis)                                                                                                                                                                                                      |
 | Email        | [`interface-email`](https://github.com/AntelopeJS/interface-email)                                                                                                                                                                                                                                                                                                                                                         | [`nodemailer`](https://github.com/AntelopeJS/nodemailer) · [`brevo`](https://github.com/AntelopeJS/brevo)                                                                                                                                           |
 | File storage | [`interface-file-storage`](https://github.com/AntelopeJS/interface-file-storage)                                                                                                                                                                                                                                                                                                                                           | [`file-storage-local`](https://github.com/AntelopeJS/file-storage-local) · [`file-storage-s3`](https://github.com/AntelopeJS/file-storage-s3)                                                                                                       |
@@ -183,3 +185,10 @@ This package belongs to [AntelopeJS](https://github.com/AntelopeJS/antelopejs), 
 ## License
 
 [Apache-2.0](LICENSE)
+
+## Requirements
+
+<!-- antelopejs-docs-node:start -->
+
+This package requires Node.js `>=24`.
+<!-- antelopejs-docs-node:end -->

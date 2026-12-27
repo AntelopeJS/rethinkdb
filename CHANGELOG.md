@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.10.14
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.13...v1.10.14)
+
+### ⚠️ Upgrade notes
+
+- An insert with a `conflict` option throws a `DuplicateKeyError` when another instance holds the `_id`. All instances of a table share the `_id` field, so give each instance its own `_id`, for example by putting the instance id in it.
+- An `update` on one instance ignores `tenant_id`. To move a document to another instance, update it through `CROSS_INSTANCE`.
+- An `insert` on one instance of rows read from another instance now stores the copies in the instance of the query. Before, they kept the `tenant_id` they were read with.
+
+### 🩹 Fixes
+
+- **database:** Check a row's instance when an insert or an update writes it ([#187](https://github.com/AntelopeJS/rethinkdb/pull/187))
+- **insert:** Store a computed document in the instance of the query ([#188](https://github.com/AntelopeJS/rethinkdb/pull/188))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#186](https://github.com/AntelopeJS/rethinkdb/pull/186))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v1.10.13
 
 [compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.12...v1.10.13)
