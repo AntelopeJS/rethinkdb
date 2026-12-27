@@ -31,6 +31,7 @@ import {
   ListInstances,
   WaitForSchemaReady,
 } from "./schema";
+import { WaitForSchemasOf } from "./schema-references";
 
 type SchemaStageHandler = (
   schemaId: string,
@@ -58,11 +59,24 @@ const EXTERNAL_LIFECYCLE_HANDLERS = new Map<string, SchemaStageHandler>([
   ["listInstances", () => Promise.resolve([])],
 ]);
 
+/**
+ * Whether the stages wait for the indexes of a schema or of one of its instances. Both wait for the
+ * whole schema, whose registration ends once its indexes are built.
+ */
+function IsIndexWait(stages: QueryStage[]): boolean {
+  const wait = stages.length === 3 ? stages[2] : stages[1];
+  return (
+    stages.length <= 3 &&
+    IsQueryStage(wait, "waitForIndexes") &&
+    (stages.length === 2 || IsQueryStage(stages[1], "instance"))
+  );
+}
+
 const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
   [
     "instance",
-    async (schemaId, stages): Promise<any> => {
-      await WaitForSchemaReady(schemaId);
+    async (_schemaId, stages): Promise<any> => {
+      await WaitForSchemasOf(stages);
       if (stages.at(-1)?.stage === BATCH_STAGE) {
         throw new Error(
           "A batch is not supported on RethinkDB, which has no transaction over several documents: run its queries one by one. Nothing of the batch is stored",
@@ -111,6 +125,9 @@ export async function RunQuery(stages: QueryStage[]): Promise<any> {
   const schemaId = stages[0].options?.id;
   assert(schemaId, "Unknown schema");
 
+  if (IsIndexWait(stages)) {
+    return WaitForSchemaReady(schemaId);
+  }
   const next = stages[1]?.stage;
   const external =
     IsExternal() && next ? EXTERNAL_LIFECYCLE_HANDLERS.get(next) : undefined;
@@ -174,7 +191,7 @@ async function Open(stages: QueryStage[]): Promise<OpenCursor> {
   assert(stages[0]?.stage === "schema", "Expected schema stage");
   const schemaId = stages[0].options?.id;
   assert(schemaId, "Unknown schema");
-  await WaitForSchemaReady(schemaId);
+  await WaitForSchemasOf(stages);
   const query = SelectionQuery.decode(stages, SelectionQuery.newContext());
   if (isWriteResult(query.resultType)) {
     throw new Error(
@@ -225,6 +242,15 @@ function TakeReceived(cursor: Cursor): unknown[] {
 }
 
 /**
+ * The error the server refused the query of `cursor` with, before any row. `Cursor` keeps it in its
+ * private `lastError` and ends as if the query had no rows.
+ */
+function RefusalOf(cursor: Cursor): Error | undefined {
+  const error: unknown = cursor["lastError"];
+  return error instanceof Error ? error : undefined;
+}
+
+/**
  * Reads the next batch of cursor `reqId`, opening it with `stages` on its first read: the next
  * row and every row of the same server response, or `[]` once the cursor is exhausted or closed.
  */
@@ -263,9 +289,14 @@ export async function ReadCursor(
 
   if (first.done) {
     const expired = entry.expired?.() ?? false;
+    const refusal =
+      cursors.get(reqId) === opening ? RefusalOf(entry.cursor) : undefined;
     Release(reqId, opening, entry);
     if (expired) {
       throw new QueryTimeoutError(entry.timeoutMs ?? 0);
+    }
+    if (refusal) {
+      throw refusal;
     }
     return [];
   }

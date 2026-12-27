@@ -131,6 +131,22 @@ describe("the operations interface-database 0.3.0 types", () => {
     );
   });
 
+  it("eq and ne compare a missing field with undefined, instead of failing on it", async () => {
+    const rows = Rows().cast<{ name?: string; phone?: string }>();
+    assert.deepEqual(
+      await rows
+        .map((row) => ({
+          hasName: row.key("name").ne(undefined),
+          hasPhone: row.key("phone").ne(undefined),
+          lacksPhone: row.key("phone").eq(undefined),
+        }))
+        .run(),
+      [{ hasName: true, hasPhone: false, lacksPhone: true }],
+    );
+    const lacking = rows.filter((row) => row.key("phone").eq(undefined));
+    assert.equal(await lacking.count().run(), 1);
+  });
+
   it("key reads the field a constant expression names", async () => {
     assert.deepEqual(
       await Rows().key(ValueProxy.constant<"name">("name")).run(),

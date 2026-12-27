@@ -106,6 +106,28 @@ function requiredPath(path: string): TermJson {
     .reduceRight<TermJson>((inner, key) => ({ [key]: inner }), true);
 }
 
+/**
+ * What `group` groups a row by: the field the index `name` reads, or `name` itself when it is no
+ * index; for an index of several fields, an object of them. A field the row lacks counts as null.
+ */
+export function buildGroupKey(
+  name: string,
+  definition: IndexDefinition,
+): TermJson {
+  const fields = indexedFields(name, definition);
+  if (!isCompound(definition)) {
+    return buildFunction((row) => ReadPath(row, fields[0]));
+  }
+  return buildFunction((row) =>
+    Object.fromEntries(
+      fields.map((field): [string, TermJson] => [
+        field,
+        [TermType.DEFAULT, [ReadPath(row, field), null]],
+      ]),
+    ),
+  );
+}
+
 function buildIndexEntries(value: TermJson): TermJson {
   const isArray: TermJson = [
     TermType.EQ,

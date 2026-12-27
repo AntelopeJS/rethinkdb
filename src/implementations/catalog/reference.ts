@@ -6,7 +6,12 @@ import type {
 import { r, type RDatum } from "rethinkdb-ts";
 
 import { Table } from "../database/external-probe";
-import { IsNumber, IsText } from "../database/utils";
+import {
+  IsNumber,
+  IsObject,
+  IsText,
+  PRIMARY_KEY_BYTES,
+} from "../database/utils";
 import { Locate, SelectColumns } from "./locate";
 import { Measured } from "./measures";
 import { type RowValue, TextOf } from "./text";
@@ -22,9 +27,26 @@ const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
  */
 function AddressedAs(value: RowValue): RowValue[] {
   if (IsText(value) && NUMBER_TEXT.test(value)) {
-    return [value, Number(value)];
+    const number = Number(value);
+    return Number.isFinite(number) ? [value, number] : [value];
   }
   return IsNumber(value) ? [value, String(value)] : [value];
+}
+
+/** Whether an index read takes `value` as a key: the server refuses the whole read for one it does not. */
+function IsReadableKey(value: RowValue, isPrimary: boolean): boolean {
+  if (IsText(value)) {
+    const isStorable =
+      !value.includes("\0") && Buffer.byteLength(value) <= PRIMARY_KEY_BYTES;
+    return !isPrimary || isStorable;
+  }
+  if (Array.isArray(value)) {
+    return value.every((element) => IsReadableKey(element, isPrimary));
+  }
+  if (IsObject(value)) {
+    return value instanceof Date || Buffer.isBuffer(value);
+  }
+  return value !== null;
 }
 
 /**
@@ -53,14 +75,19 @@ export async function CheckTableReference(
   if (grouped.status !== "ok") {
     return grouped;
   }
-  const values = r.expr(
-    grouped.value.flatMap(([value]) => AddressedAs(value ?? null)),
-  );
   const isKey = check.to.column === to.table.primaryKey;
   const index = to.description.indexes.find(
     (candidate) =>
       candidate.columns.length === 1 &&
       candidate.columns[0] === check.to.column,
+  );
+  const addressed = grouped.value.flatMap(([value]) =>
+    AddressedAs(value ?? null),
+  );
+  const values = r.expr(
+    isKey || index
+      ? addressed.filter((value) => IsReadableKey(value, isKey))
+      : addressed,
   );
   const target = isKey
     ? Table(to.table.name).getAll(r.args(values))

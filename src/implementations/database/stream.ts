@@ -3,6 +3,7 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
 import {
+  buildGroupKey,
   buildIndexScanValues,
   type DeclaredIndex,
   warnUnindexedCrossInstance,
@@ -100,12 +101,13 @@ function handleKey(
 ): TermJson {
   const [fieldName, defaultValue] = StageNamed(stage, "key").args;
   const field = DecodeValue(fieldName, context);
-  if (defaultValue === undefined) {
+  const fallback = DecodeOperand(defaultValue, context);
+  if (fallback === undefined) {
     return [TermType.BRACKET, [prev, field]];
   }
   const withFallback = (target: TermJson): TermJson => [
     TermType.DEFAULT,
-    [[TermType.BRACKET, [target, field]], defaultValue],
+    [[TermType.BRACKET, [target, field]], fallback],
   ];
   return singleElement
     ? withFallback(prev)
@@ -143,11 +145,19 @@ function handleMapSingle(
   context: DecodingContext,
 ): TermJson {
   const [func] = stage.args;
-  const funcTerm = rowFunction((row) => [
+  return unlessNull(prev, (row) => DecodeFunction(func, context, [row]));
+}
+
+/** What `body` makes of the one value `term` answers, or null when it answers none. */
+function unlessNull(
+  term: TermJson,
+  body: (value: TermJson) => TermJson | undefined,
+): TermJson {
+  const present = rowFunction((value) => [
     TermType.BRANCH,
-    [[TermType.EQ, [row, null]], null, DecodeFunction(func, context, [row])],
+    [[TermType.EQ, [value, null]], null, body(value)],
   ]);
-  return [TermType.FUNCALL, [funcTerm, prev]];
+  return [TermType.FUNCALL, [present, term]];
 }
 
 function handleFilter(
@@ -160,9 +170,19 @@ function handleFilter(
   return [TermType.FILTER, [prev, predicate]];
 }
 
-function handlePluck(prev: TermJson, stage: QueryStage): TermJson {
+function handlePluck(
+  prev: TermJson,
+  stage: QueryStage,
+  _context: DecodingContext,
+  _table: StreamTable,
+  singleElement: boolean,
+): TermJson {
   const [fields] = StageNamed(stage, "pluck").args;
-  return [TermType.PLUCK, [prev, ...fields]];
+  const pluck = (source: TermJson): TermJson => [
+    TermType.PLUCK,
+    [source, ...fields],
+  ];
+  return singleElement ? unlessNull(prev, pluck) : pluck(prev);
 }
 
 function handleWithout(prev: TermJson, stage: QueryStage): TermJson {
@@ -264,7 +284,7 @@ function handleLookup(
 
   const merged: TermJson = [
     TermType.MERGE,
-    [row, { [localKey]: branchResult }],
+    [row, { [localKey]: [TermType.LITERAL, [branchResult]] }],
   ];
 
   if (singleElement) {
@@ -305,7 +325,8 @@ function handleGroup(
   table: StreamTable,
 ): TermJson {
   const group = StageNamed(stage, "group");
-  const field = group.options.index;
+  const { index } = group.options;
+  const definition = GetIndex(table.schemaId, table.tableName, index);
   const [func] = group.args;
   const [argNumbers] = func.args;
 
@@ -344,7 +365,10 @@ function handleGroup(
     [[TermType.MAKE_ARRAY, [mapArgId]], body],
   ];
 
-  const grouped: TermJson = [TermType.GROUP, [prev, field]];
+  const grouped: TermJson = [
+    TermType.GROUP,
+    [prev, buildGroupKey(index, definition)],
+  ];
   const ungrouped: TermJson = [TermType.UNGROUP, [grouped]];
 
   return [TermType.MAP, [ungrouped, mapperFunc]];
@@ -387,7 +411,8 @@ function buildNonIndexedOrderBy(
 }
 
 /**
- * Orders by an index only when it is a `crossInstance` index on a table term.
+ * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
+ * one holds a document once per element.
  * A scoped orderBy stays unindexed: an index would drop documents missing the
  * field.
  */
@@ -402,7 +427,7 @@ function handleOrderBy(
   const isDescending = options.direction === "desc";
 
   const definition = FindIndex(schemaId, tableName, indexName);
-  if (definition && isTableTerm(prev)) {
+  if (definition && !definition.multi && isTableTerm(prev)) {
     if (definition.crossInstance) {
       return buildIndexedOrderBy(prev, indexName, isDescending);
     }
@@ -444,7 +469,7 @@ function handleNth(
   context: DecodingContext,
 ): TermJson {
   const n = DecodeOperand(stage.args[0], context);
-  return [TermType.NTH, [prev, n]];
+  return [TermType.DEFAULT, [[TermType.NTH, [prev, n]], null]];
 }
 
 function buildMappedDistinct(prev: TermJson, field: string): TermJson {
