@@ -14,6 +14,7 @@ import {
   IsTextList,
   LookupKeys,
   type QueryStage,
+  ReadPath,
 } from "./utils";
 
 const ID_FIELD = "_id";
@@ -181,12 +182,12 @@ export class ExternalReads {
       : matches;
     const value = (row: TermJson): TermJson =>
       fields.length === 1
-        ? [TermType.DEFAULT, [[TermType.BRACKET, [row, fields[0]]], null]]
+        ? [TermType.DEFAULT, [ReadPath(row, fields[0]), null]]
         : [
             TermType.MAKE_ARRAY,
             fields.map((field) => [
               TermType.DEFAULT,
-              [[TermType.BRACKET, [row, field]], null],
+              [ReadPath(row, field), null],
             ]),
           ];
     return [

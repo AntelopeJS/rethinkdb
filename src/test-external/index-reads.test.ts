@@ -84,4 +84,17 @@ describe("reading an external table through its declared indexes", () => {
       .run();
     expect(Ids(rows)).to.deep.equal(["p1"]);
   });
+
+  it("reads a dotted field at its nested value, not a top-level key named address.city", async () => {
+    expect(Ids(await People().getAll("Paris", "city").run())).to.deep.equal([
+      "p1",
+    ]);
+    expect(
+      Ids(
+        await People()
+          .getAll([["Bob", "Lyon"]], "name_city")
+          .run(),
+      ),
+    ).to.deep.equal(["p2"]);
+  });
 });
