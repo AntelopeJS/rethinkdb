@@ -9,6 +9,7 @@ interface Product {
   _id: string;
   name: string;
   sku: string;
+  releasedAt?: Date;
   pair?: never;
   crossPair?: never;
 }
@@ -19,11 +20,12 @@ interface Bundle {
   skus: string[];
   productId: string;
   pair: string[];
+  releasedAt: Date;
 }
 
 const schema = new Schema<{ products: Product; bundles: Bundle }>(SCHEMA_ID, {
   products: {
-    fields: { name: "string", sku: "string" },
+    fields: { name: "string", sku: "string", releasedAt: "date" },
     indexes: {
       sku: { crossInstance: true },
       pair: { fields: ["sku", "name"] },
@@ -36,13 +38,16 @@ const schema = new Schema<{ products: Product; bundles: Bundle }>(SCHEMA_ID, {
       skus: "string[]",
       productId: "string",
       pair: "string[]",
+      releasedAt: "date",
     },
     indexes: {},
   },
 });
 
+const RELEASED_AT = new Date("2026-01-02T03:04:05Z");
+
 const PRODUCTS: Product[] = [
-  { _id: "p1", name: "Atlas", sku: "s1" },
+  { _id: "p1", name: "Atlas", sku: "s1", releasedAt: RELEASED_AT },
   { _id: "p2", name: "Brace", sku: "s2" },
   { _id: "p3", name: "Cable", sku: "s3" },
 ];
@@ -53,6 +58,7 @@ const BUNDLE: Bundle = {
   skus: ["s3", "s1"],
   productId: "p2",
   pair: ["s2", "Brace"],
+  releasedAt: RELEASED_AT,
 };
 
 function Names(products: Product[] | undefined): string[] {
@@ -88,6 +94,15 @@ describe("lookup of a field holding a list of keys", () => {
       .lookup(db.table("products"), "skus", "sku")
       .run();
     assert.deepEqual(Names(bundle?.skus), ["Atlas", "Cable"]);
+  });
+
+  it("replaces a date with its document, instead of merging the document into the date", async () => {
+    const db = schema.instance(INSTANCE);
+    const [bundle] = await db
+      .table("bundles")
+      .lookup(db.table("products"), "releasedAt", "releasedAt")
+      .run();
+    assert.equal(bundle.releasedAt.name, "Atlas");
   });
 
   it("still replaces a single key with its document", async () => {

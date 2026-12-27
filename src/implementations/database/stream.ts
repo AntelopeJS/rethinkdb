@@ -284,7 +284,7 @@ function handleLookup(
 
   const merged: TermJson = [
     TermType.MERGE,
-    [row, { [localKey]: branchResult }],
+    [row, { [localKey]: [TermType.LITERAL, [branchResult]] }],
   ];
 
   if (singleElement) {
