@@ -159,6 +159,59 @@ describe("writing to an external RethinkDB table", () => {
   });
 });
 
+describe("the count a replace on an external RethinkDB table answers", () => {
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  it("counts every changed row, those that only gain a value and those that only lose a field", async () => {
+    const ids = await Customers()
+      .insert([
+        { name: "Old" },
+        { name: "Old" },
+        { name: "Counted", segment: "retail" },
+        { name: "Counted", segment: "retail" },
+        { name: "Counted", segment: "retail" },
+      ])
+      .run();
+    const replaced = await Customers()
+      .getAll(ids)
+      .replace({ name: "Counted" })
+      .run();
+    const stored = await Promise.all(ids.map((id) => Stored(id)));
+    await Customers().getAll(ids).delete().run();
+    expect(replaced).to.equal(ids.length);
+    expect(stored).to.deep.equal(ids.map((id) => ({ id, name: "Counted" })));
+  });
+
+  it("is 0 for a missing key, which creates no row", async () => {
+    const id = CustomerId(9999);
+    expect(
+      await Customers().get(id).replace({ name: "Nobody" }).run(),
+    ).to.equal(0);
+    expect(await Stored(id)).to.equal(null);
+  });
+});
+
+describe("writing to the external rows a filter selects", () => {
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  it("updates and deletes the row a filter matches, not the whole table", async () => {
+    const name = "Filtered";
+    const [id] = await Customers()
+      .insert({ name, email: "filtered@example.com" })
+      .run();
+    const total = await Customers().count().run();
+    const matched = Customers().filter((row) => row.key("name").eq(name));
+    expect(await matched.update({ segment: "one" }).run()).to.equal(1);
+    expect(await Stored(id)).to.have.property("segment", "one");
+    expect(await matched.delete().run()).to.equal(1);
+    expect(await Customers().count().run()).to.equal(total - 1);
+  });
+});
+
 describe("keys and conflicts of an external RethinkDB table", () => {
   before(async () => {
     erp = await RegisterErp();

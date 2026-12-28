@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { Stream } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
@@ -105,13 +106,26 @@ async function LookedUp(name: string, field: Field) {
   return bundle?.key;
 }
 
+function everyProduct() {
+  return products().filter((product) => product.key("tenant_id").eq(INSTANCE));
+}
+
 async function Scanned(name: string, field: Field) {
-  const everyProduct = products().filter((product) =>
-    product.key("tenant_id").eq(INSTANCE),
-  );
   const bundle = await bundles()
     .get(name)
-    .lookup(everyProduct, "key", field)
+    .lookup(everyProduct(), "key", field)
+    .run();
+  return bundle?.key;
+}
+
+async function PluckedUp(
+  name: string,
+  field: Field,
+  source: Stream<Product> = products(),
+) {
+  const bundle = await bundles()
+    .get(name)
+    .lookup(source.pluck(field, "name"), "key", field)
     .run();
   return bundle?.key;
 }
@@ -173,21 +187,34 @@ describe("lookup into a table scoped to one instance", () => {
     ["tags", "a single sku", 6],
     ["tags", "a list of tags", 12],
   ] as const) {
-    it(`reads the documents ${field} matches for ${name}, not the whole instance`, async () => {
-      const start = await DocumentsRead();
-      const found = await LookedUp(name, field);
-      const read = (await DocumentsRead()) - start;
-      const rows = [found ?? []].flat();
-      assert.equal(
-        rows.length,
-        Array.isArray(found) ? matches : Math.min(matches, 1),
-      );
-      assert.ok(
-        read <= matches * READS_PER_MATCH,
-        `read ${read} documents for ${matches} matches`,
-      );
-    });
+    const isOwnField = field === "_id" || field === "sku";
+    for (const [kind, lookUp] of [
+      ["documents", LookedUp] as const,
+      ...(isOwnField ? [["plucked documents", PluckedUp] as const] : []),
+    ]) {
+      it(`reads the ${kind} ${field} matches for ${name}, not the whole instance`, async () => {
+        const start = await DocumentsRead();
+        const found = await lookUp(name, field);
+        const read = (await DocumentsRead()) - start;
+        const rows = [found ?? []].flat();
+        assert.equal(
+          rows.length,
+          Array.isArray(found) ? matches : Math.min(matches, 1),
+        );
+        assert.ok(
+          read <= matches * READS_PER_MATCH,
+          `read ${read} documents for ${matches} matches`,
+        );
+      });
+    }
   }
+
+  it("looks up only the plucked documents of a getAll, not the whole instance", async () => {
+    const selected = products().getAll(["p3", "p44", "p7"]);
+    const found = await PluckedUp("a list of ids", "_id", selected);
+    assert.equal([found].flat().length, 2);
+    assert.equal(await PluckedUp("a single id", "_id", selected), null);
+  });
 
   for (const [field, mistake] of [
     ["_id", "a duplicate, a refused key or another instance's id"],
@@ -199,6 +226,11 @@ describe("lookup into a table scoped to one instance", () => {
           await LookedUp(name, field),
           await Scanned(name, field),
           name,
+        );
+        assert.deepEqual(
+          await PluckedUp(name, field),
+          await PluckedUp(name, field, everyProduct()),
+          `${name}, plucked`,
         );
       }
     });

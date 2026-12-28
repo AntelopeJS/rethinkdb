@@ -108,8 +108,7 @@ the work itself with an index or a smaller range.
 - The module writes only the fields whose read value differs from the written value. A row read
   and written back whole changes nothing and answers 0. A field that a read answered as null keeps
   its stored value, or stays absent.
-- `replace` removes the declared fields it leaves out and keeps the undeclared ones. The module
-  never calls the ReQL `replace()`, because that call would drop them.
+- `replace` removes the declared scalar fields it leaves out. Undeclared fields always stay.
 - A duplicate key raises the `DuplicateKeyError` of the interface, which quotes no row. A write
   that the account may not make raises an error of kind `forbidden`.
 

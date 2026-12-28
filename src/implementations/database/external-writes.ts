@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import {
   DuplicateKeyError,
@@ -10,8 +9,7 @@ import type {
 } from "@antelopejs/interface-database/common";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
-import { GetOptions } from "../../config";
-import { executeBounded, executeTermJson } from "../../connection";
+import { executeTermJson } from "../../connection";
 import { IsWriteResult } from "../../write-result";
 import type {
   ExternalTable,
@@ -20,7 +18,6 @@ import type {
 } from "./external-descriptor";
 import {
   Func,
-  IsKeyData,
   KeyDataTerm,
   KeyValue,
   ReadField,
@@ -246,13 +243,22 @@ function Split(
   return payload;
 }
 
+/** The object of the `[field, value]` pairs that are not null. */
+function FromPairs(pairs: TermJson[]): TermJson {
+  const kept: TermJson = [
+    TermType.FILTER,
+    [[TermType.MAKE_ARRAY, pairs], Func((pair) => [TermType.NE, [pair, null]])],
+  ];
+  return [TermType.COERCE_TO, [kept, "OBJECT"]];
+}
+
 /**
  * The write-back guard: only the fields whose read differs from the incoming value are written, so
  * a field a read answered keeps its stored value, or stays absent.
  */
-function GuardedUpdate(payload: Payload): TermJson {
-  return Func((row) => {
-    const changed: TermJson[] = payload.descriptors.map((descriptor) => {
+function GuardedChanges(payload: Payload, row: TermJson): TermJson {
+  return FromPairs(
+    payload.descriptors.map((descriptor) => {
       const incoming = Object.hasOwn(payload.fields, descriptor.field)
         ? payload.fields[descriptor.field]
         : undefined;
@@ -264,16 +270,27 @@ function GuardedUpdate(payload: Payload): TermJson {
           [TermType.MAKE_ARRAY, [descriptor.field, incoming]],
         ],
       ];
-    });
-    const kept: TermJson = [
-      TermType.FILTER,
-      [
-        [TermType.MAKE_ARRAY, changed],
-        Func((pair) => [TermType.NE, [pair, null]]),
-      ],
-    ];
-    return [TermType.COERCE_TO, [kept, "OBJECT"]];
-  });
+    }),
+  );
+}
+
+/**
+ * The stored row with its guarded changes and without the removed fields, so undeclared fields
+ * stay. A missing row stays missing.
+ */
+function GuardedReplacement(payload: Payload, row: TermJson): TermJson {
+  const merged: TermJson = [
+    TermType.MERGE,
+    [row, GuardedChanges(payload, row)],
+  ];
+  return [
+    TermType.BRANCH,
+    [
+      [TermType.EQ, [row, null]],
+      null,
+      [TermType.WITHOUT, [merged, ...payload.removed]],
+    ],
+  ];
 }
 
 /** The target restricted to the row the payload's key names, when it names one. */
@@ -341,19 +358,6 @@ function ConflictMerge(
       ],
     ];
   });
-  const changes: TermJson = [
-    TermType.COERCE_TO,
-    [
-      [
-        TermType.FILTER,
-        [
-          [TermType.MAKE_ARRAY, changed],
-          Func((pair) => [TermType.NE, [pair, null]]),
-        ],
-      ],
-      "OBJECT",
-    ],
-  ];
   const left: TermJson = [
     TermType.FILTER,
     [
@@ -369,7 +373,7 @@ function ConflictMerge(
     TermType.FUNC,
     [
       [TermType.MAKE_ARRAY, [allocateArgNumber(), oldId, newId]],
-      [TermType.MERGE, [base, changes]],
+      [TermType.MERGE, [base, FromPairs(changed)]],
     ],
   ];
 }
@@ -430,49 +434,6 @@ export interface ExternalWrite {
   conflict?: "update" | "replace";
 }
 
-const BY_KEY = new Set<unknown>([TermType.GET, TermType.GET_ALL]);
-
-/**
- * The rows a selection names, pinned by their primary keys, so a second update reaches the rows
- * the first one changed even when it moved them out of the selection.
- */
-async function Pinned(
-  database: string,
-  table: ExternalTable,
-  target: TermJson,
-): Promise<TermJson> {
-  const byPrimaryKey =
-    Array.isArray(target) &&
-    BY_KEY.has(target[0]) &&
-    target[2]?.index === undefined;
-  if (byPrimaryKey) {
-    return target;
-  }
-  const read: TermJson = [
-    TermType.MAP,
-    [target, Func((row) => [TermType.BRACKET, [row, table.primaryKey]])],
-  ];
-  const timeoutMs = GetOptions().statementTimeoutMs;
-  const keys: unknown =
-    timeoutMs === undefined
-      ? await executeTermJson(read)
-      : await executeBounded(read, timeoutMs);
-  assert(IsList(keys), "A map over a selection answers a list");
-  if (keys.length === 0) {
-    return target;
-  }
-  return [
-    TermType.GET_ALL,
-    [
-      TableTerm(database, table),
-      ...keys.flatMap((key) => {
-        const term = IsKeyData(key) ? KeyDataTerm(key) : undefined;
-        return term === undefined ? [] : [term];
-      }),
-    ],
-  ];
-}
-
 async function Run(
   database: string,
   table: ExternalTable,
@@ -494,32 +455,24 @@ async function Run(
     write.kind === "replace" ? "replace" : "update",
     value,
   );
-  const selected =
+  const target = KeyedTarget(table, write.target, payload.key);
+  const written: unknown = await executeTermJson(
     payload.removed.length > 0
-      ? await Pinned(database, table, write.target)
-      : write.target;
-  const target = KeyedTarget(table, selected, payload.key);
-  const updated: unknown = await executeTermJson([
-    TermType.UPDATE,
-    [target, GuardedUpdate(payload)],
-  ]);
-  const replaced = IsWriteResult(updated) ? updated.replaced : 0;
-  if (payload.removed.length === 0) {
-    return replaced;
-  }
-  const removals = Object.fromEntries(
-    payload.removed.map((field) => [field, [TermType.LITERAL, []]]),
+      ? [
+          TermType.REPLACE,
+          [target, Func((row) => GuardedReplacement(payload, row))],
+        ]
+      : [
+          TermType.UPDATE,
+          [target, Func((row) => GuardedChanges(payload, row))],
+        ],
   );
-  const removed: unknown = await executeTermJson([
-    TermType.UPDATE,
-    [target, removals],
-  ]);
-  return Math.max(replaced, IsWriteResult(removed) ? removed.replaced : 0);
+  return IsWriteResult(written) ? written.replaced : 0;
 }
 
 /**
  * Runs an insert, update, replace or delete on an external table: declared scalar fields only,
- * through the write-back guard, never `replace()`, which would drop undeclared fields.
+ * through the write-back guard. Undeclared fields always stay.
  */
 export async function RunExternalWrite(
   database: string,
