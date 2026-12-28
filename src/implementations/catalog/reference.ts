@@ -9,8 +9,8 @@ import { Table } from "../database/external-probe";
 import {
   IsNumber,
   IsObject,
+  IsPrimaryKeyText,
   IsText,
-  PRIMARY_KEY_BYTES,
 } from "../database/utils";
 import { Locate, SelectColumns } from "./locate";
 import { Measured } from "./measures";
@@ -36,9 +36,7 @@ function AddressedAs(value: RowValue): RowValue[] {
 /** Whether an index read takes `value` as a key: the server refuses the whole read for one it does not. */
 function IsReadableKey(value: RowValue, isPrimary: boolean): boolean {
   if (IsText(value)) {
-    const isStorable =
-      !value.includes("\0") && Buffer.byteLength(value) <= PRIMARY_KEY_BYTES;
-    return !isPrimary || isStorable;
+    return !isPrimary || IsPrimaryKeyText(value);
   }
   if (Array.isArray(value)) {
     return value.every((element) => IsReadableKey(element, isPrimary));

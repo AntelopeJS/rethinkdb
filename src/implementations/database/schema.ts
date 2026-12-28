@@ -20,6 +20,7 @@ import {
   INSTANCE_REGISTRY_TABLE,
   IsList,
   IsObject,
+  IsPrimaryKeyText,
   IsText,
   PRIMARY_KEY_FIELD,
   TENANT_ID_FIELD,
@@ -94,13 +95,13 @@ async function initializeSchema(schemaId: string, schema: SchemaDefinition) {
   });
 }
 
+function registryOf(schemaId: string): TermJson {
+  return [TermType.TABLE, [[TermType.DB, [schemaId]], INSTANCE_REGISTRY_TABLE]];
+}
+
 /** The instances the registry of the schema records, those another process created included. */
 async function readInstances(schemaId: string): Promise<Set<string>> {
-  const table: TermJson = [
-    TermType.TABLE,
-    [[TermType.DB, [schemaId]], INSTANCE_REGISTRY_TABLE],
-  ];
-  const rows: unknown = await executeTermJson(table);
+  const rows: unknown = await executeTermJson(registryOf(schemaId));
   const set = new Set<string>();
   for (const row of IsList(rows) ? rows : []) {
     if (IsObject(row) && "instance_id" in row && IsText(row.instance_id)) {
@@ -174,10 +175,14 @@ export function IsValidInstance(schemaId: string, instanceId: string): boolean {
 
 /** Learns the instance `instanceId` from the registry when another process created it. */
 export async function LearnInstance(schemaId: string, instanceId: string) {
-  if (IsValidInstance(schemaId, instanceId)) {
+  if (IsValidInstance(schemaId, instanceId) || !IsPrimaryKeyText(instanceId)) {
     return;
   }
-  if ((await readInstances(schemaId)).has(instanceId)) {
+  const row: unknown = await executeTermJson([
+    TermType.GET,
+    [registryOf(schemaId), instanceId],
+  ]);
+  if (IsObject(row) && "instance_id" in row && row.instance_id === instanceId) {
     existingInstances.get(schemaId)?.add(instanceId);
   }
 }
@@ -200,13 +205,9 @@ export async function CreateInstance(
   assertInstanceIdText(instanceId);
   await WaitForSchemaReady(schemaId);
   const id = instanceId ?? "";
-  const registryTable: TermJson = [
-    TermType.TABLE,
-    [[TermType.DB, [schemaId]], INSTANCE_REGISTRY_TABLE],
-  ];
   await executeTermJson([
     TermType.INSERT,
-    [registryTable, { _id: id, [INSTANCE_REGISTRY_FIELD]: id }],
+    [registryOf(schemaId), { _id: id, [INSTANCE_REGISTRY_FIELD]: id }],
     { conflict: "replace" },
   ]);
   let instances = existingInstances.get(schemaId);
@@ -234,13 +235,9 @@ export async function DestroyInstance(
     ),
   );
 
-  const registryTable: TermJson = [
-    TermType.TABLE,
-    [db, INSTANCE_REGISTRY_TABLE],
-  ];
   await executeTermJson([
     TermType.DELETE,
-    [[TermType.GET, [registryTable, id]]],
+    [[TermType.GET, [registryOf(schemaId), id]]],
   ]);
 
   existingInstances.get(schemaId)?.delete(id);

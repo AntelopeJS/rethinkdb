@@ -73,6 +73,14 @@ export function IsListTerm(value: TermJson): TermJson {
 /** The most bytes of a text the server stores as a primary key. */
 export const PRIMARY_KEY_BYTES = 127;
 
+/** Whether the server takes `text` as a primary key; it refuses a whole read by one it does not. */
+export function IsPrimaryKeyText(text: string): boolean {
+  return (
+    Buffer.byteLength(text) <= PRIMARY_KEY_BYTES &&
+    !/[\0\p{Surrogate}]/u.test(text)
+  );
+}
+
 /** The keys a lookup's local field holds: each element of a list, or the field itself. */
 export function LookupKeys(local: TermJson): TermJson {
   return [
