@@ -53,8 +53,8 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.6",
-    "@antelopejs/interface-database-catalog": "~0.1.1",
+    "@antelopejs/interface-database": "~0.5.0",
+    "@antelopejs/interface-database-catalog": "~0.2.0",
     "chai": "^6.0.0",
     "reflect-metadata": "^0.2.2",
     "rethinkdb-ts": "^3.0.0"
@@ -78,7 +78,7 @@
     "typescript": "^5.9.3"
   },
   "optionalDependencies": {
-    "@antelopejs/interface-rethinkdb": "~0.1.0"
+    "@antelopejs/interface-rethinkdb": "~0.2.0"
   },
   "engines": {
     "node": ">=24"
