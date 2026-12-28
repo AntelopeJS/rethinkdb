@@ -121,7 +121,7 @@ export function Disconnect() {
  * The most elements one list of a query holds. A sort without an index, a `group` and a `distinct`
  * build such a list, and the server refuses one of more than 100,000 unless a query raises the limit.
  */
-export const ARRAY_LIMIT = 1_000_000;
+const ARRAY_LIMIT = 1_000_000;
 
 const TERM_OPTIONS: RunOptions = { arrayLimit: ARRAY_LIMIT };
 
