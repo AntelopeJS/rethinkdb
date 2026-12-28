@@ -8,8 +8,9 @@ import {
   type DeclaredIndex,
   warnUnindexedCrossInstance,
 } from "./indexes";
-import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
+import { DecodeFunction, DecodeOperand } from "./expression";
 import { InKeyOrder } from "./key-order";
+import { handleDefault, handleKey, withKeyFallbacks } from "./field-stages";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -67,7 +68,7 @@ export function applyStreamStages(
   let isChangeStream = false;
   let singleElement = initialSingleElement;
 
-  for (const stage of stages) {
+  for (const stage of withKeyFallbacks(stages)) {
     if (stage.stage === "changes") {
       isChangeStream = true;
     }
@@ -92,41 +93,10 @@ function handleChanges(prev: TermJson): TermJson {
   return [TermType.CHANGES, [prev]];
 }
 
-function handleKey(
-  prev: TermJson,
-  stage: QueryStage,
-  context: DecodingContext,
-  _table: StreamTable,
-  singleElement: boolean,
-): TermJson {
-  const [fieldName, defaultValue] = StageNamed(stage, "key").args;
-  const field = DecodeValue(fieldName, context);
-  const fallback = DecodeOperand(defaultValue, context);
-  if (fallback === undefined) {
-    return [TermType.BRACKET, [prev, field]];
-  }
-  const withFallback = (target: TermJson): TermJson => [
-    TermType.DEFAULT,
-    [[TermType.BRACKET, [target, field]], fallback],
-  ];
-  return singleElement
-    ? withFallback(prev)
-    : [TermType.MAP, [prev, rowFunction(withFallback)]];
-}
-
 function rowFunction(body: (row: TermJson) => TermJson | undefined): TermJson {
   const argId = allocateArgNumber();
   const row: TermJson = [TermType.VAR, [argId]];
   return [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], body(row)]];
-}
-
-function handleDefault(
-  prev: TermJson,
-  stage: QueryStage,
-  context: DecodingContext,
-): TermJson {
-  const [value] = StageNamed(stage, "default").args;
-  return [TermType.DEFAULT, [prev, DecodeOperand(value, context)]];
 }
 
 function handleMap(
