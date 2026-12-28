@@ -194,7 +194,7 @@ function buildOwnFieldFunction(field: string): TermJson {
 }
 
 /** Whether an index reads exactly the top-level field it is named after. */
-function readsOwnField(
+export function readsOwnField(
   indexName: string,
   definition: IndexDefinition,
 ): boolean {

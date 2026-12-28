@@ -12,6 +12,7 @@ import {
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
 import { SortInstance } from "./instance-sort";
 import { InKeyOrder } from "./key-order";
+import { PluckedLookup } from "./plucked-lookup";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -274,6 +275,7 @@ function handleLookup(
   const lookupResult =
     rightQuery.externalLookup(otherKey, localField) ??
     rightQuery.indexedLookup(otherKey, localField) ??
+    PluckedLookup(rightStages, otherKey, localField, context) ??
     buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
   const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
 
