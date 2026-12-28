@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## v1.11.0
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.10.14...v1.11.0)
 
 ### ⚠️ Upgrade notes
 
@@ -28,6 +30,71 @@
 - On an external instance, a row whose array key holds a boolean or a date can be read and written by `_id`. Before, a write after a `filter` skipped it without an error.
 - On an external instance, `DuplicateKeyError.index` is `"_id"`. Before, it was the name of the native key field.
 - `DescribeRelations` rejects when it cannot read the sample of a table. Before, it answered no columns.
+
+### 🔥 Performance
+
+- **connection:** Send a query at once while another one runs ([#194](https://github.com/AntelopeJS/rethinkdb/pull/194))
+- **database:** Register external tables in half the time ([#196](https://github.com/AntelopeJS/rethinkdb/pull/196))
+- **database:** Look up one instance by its key ([#195](https://github.com/AntelopeJS/rethinkdb/pull/195))
+- **package:** Publish without the compiled tests ([#197](https://github.com/AntelopeJS/rethinkdb/pull/197))
+- **database:** List external tables once per registration ([#198](https://github.com/AntelopeJS/rethinkdb/pull/198))
+- **catalog:** List relations without a sample of their keys ([#202](https://github.com/AntelopeJS/rethinkdb/pull/202))
+- **database:** Count external rows without reading their fields ([#201](https://github.com/AntelopeJS/rethinkdb/pull/201))
+- **database:** Replace external rows with one write ([#199](https://github.com/AntelopeJS/rethinkdb/pull/199))
+- **database:** Read the first sorted rows of an instance from its index ([#200](https://github.com/AntelopeJS/rethinkdb/pull/200))
+- **database:** Look up a plucked table by its index ([#203](https://github.com/AntelopeJS/rethinkdb/pull/203))
+- **database:** Filter rows before sorting them in memory ([#204](https://github.com/AntelopeJS/rethinkdb/pull/204))
+- **database:** Filter external rows on the fields the filter names ([#205](https://github.com/AntelopeJS/rethinkdb/pull/205))
+- **database:** Filter an external index order inside its union ([#210](https://github.com/AntelopeJS/rethinkdb/pull/210))
+- **database:** Sort a page of external rows on the stored rows ([#225](https://github.com/AntelopeJS/rethinkdb/pull/225))
+- **database:** Count sorted rows without sorting them ([#229](https://github.com/AntelopeJS/rethinkdb/pull/229))
+- **database:** Search for a literal text before sorting in memory ([#230](https://github.com/AntelopeJS/rethinkdb/pull/230))
+- **external:** Count sorted rows without reading the index ([#231](https://github.com/AntelopeJS/rethinkdb/pull/231))
+
+### 🩹 Fixes
+
+- **database:** Say why a batch of queries is refused ([#185](https://github.com/AntelopeJS/rethinkdb/pull/185))
+- **database:** Answer queries that failed, repeated or lost rows ([#191](https://github.com/AntelopeJS/rethinkdb/pull/191))
+- **database:** Refuse calls that lost data, and reach every external row ([#192](https://github.com/AntelopeJS/rethinkdb/pull/192))
+- **database:** Replace nested objects in merge ([#206](https://github.com/AntelopeJS/rethinkdb/pull/206))
+- **database:** Find a database another process has just created ([#226](https://github.com/AntelopeJS/rethinkdb/pull/226))
+- **database:** Keep a field an external update sends as undefined ([#207](https://github.com/AntelopeJS/rethinkdb/pull/207))
+- **database:** Refuse an external _id that names no key ([#209](https://github.com/AntelopeJS/rethinkdb/pull/209))
+- **insert:** Answer the key of every computed document ([#211](https://github.com/AntelopeJS/rethinkdb/pull/211))
+- **database:** Count codepoints in strlen ([#214](https://github.com/AntelopeJS/rethinkdb/pull/214))
+- **database:** Give do() the whole list after distinct() ([#217](https://github.com/AntelopeJS/rethinkdb/pull/217))
+- **database:** Replace each null of a stream in default() ([#215](https://github.com/AntelopeJS/rethinkdb/pull/215))
+- **external:** Address array keys that hold a boolean or a date ([#221](https://github.com/AntelopeJS/rethinkdb/pull/221))
+- **external:** Match a declared index only to a native index that serves it ([#222](https://github.com/AntelopeJS/rethinkdb/pull/222))
+- **catalog:** Describe a sample the server refused, and say why a column has no type ([#224](https://github.com/AntelopeJS/rethinkdb/pull/224))
+- **database:** Answer each row of getAll and between once ([#212](https://github.com/AntelopeJS/rethinkdb/pull/212))
+- **database:** Write the tenant_id an external table declares ([#208](https://github.com/AntelopeJS/rethinkdb/pull/208))
+- **database:** Find a field that holds null in hasfields ([#213](https://github.com/AntelopeJS/rethinkdb/pull/213))
+- **database:** Keep the rows an index lacks in a cross-instance orderBy ([#216](https://github.com/AntelopeJS/rethinkdb/pull/216))
+- **external:** Name the reason a table has no _id, and _id in a duplicate key error ([#223](https://github.com/AntelopeJS/rethinkdb/pull/223))
+- **database:** Answer the sides of a union one after the other ([#219](https://github.com/AntelopeJS/rethinkdb/pull/219))
+- **database:** Find no document for a lookup key that is absent ([#218](https://github.com/AntelopeJS/rethinkdb/pull/218))
+- **database:** Answer queries over an absent field, a null bound or a computed replacement ([#220](https://github.com/AntelopeJS/rethinkdb/pull/220))
+- **database:** Replace a nested object in update and upsert ([#227](https://github.com/AntelopeJS/rethinkdb/pull/227))
+- **deps:** Move to interface-database 0.5 and interface-rethinkdb 0.2 ([#233](https://github.com/AntelopeJS/rethinkdb/pull/233))
+
+### 📖 Documentation
+
+- **changelog:** Add the upgrade notes of 1.10.14 ([#189](https://github.com/AntelopeJS/rethinkdb/pull/189))
+- Note what the database fixes change for users ([#228](https://github.com/AntelopeJS/rethinkdb/pull/228))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#190](https://github.com/AntelopeJS/rethinkdb/pull/190))
+- **deps:** Update non-major dependencies ([#193](https://github.com/AntelopeJS/rethinkdb/pull/193))
+
+### ✅ Tests
+
+- Drop redundant tests and run the formal check once ([#232](https://github.com/AntelopeJS/rethinkdb/pull/232))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
 
 ## v1.10.14
 

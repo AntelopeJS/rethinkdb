@@ -50,7 +50,7 @@ export default defineConfig({
       source: {
         type: "package",
         package: "@antelopejs/rethinkdb",
-        version: "~1.10.4",
+        version: "~1.11.0",
       },
       config: {
         pool: {
