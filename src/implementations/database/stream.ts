@@ -9,7 +9,7 @@ import {
 } from "./indexes";
 import { DecodeFunction, DecodeOperand } from "./expression";
 import { handleDefault, handleKey, withKeyFallbacks } from "./field-stages";
-import { SortInstance } from "./instance-sort";
+import { IsOnlyCounted, SortInstance } from "./instance-sort";
 import { handleOrderBy } from "./order-by";
 import { Interleaved } from "./key-order";
 import { PluckedLookup } from "./plucked-lookup";
@@ -89,6 +89,9 @@ export function applyStreamStages(
       continue;
     }
     if (stage.stage === "orderBy") {
+      if (!table.isWritten && !isFeed && IsOnlyCounted(stages, stage)) {
+        continue;
+      }
       const filters =
         table.isWritten || context.isUnionSide
           ? []

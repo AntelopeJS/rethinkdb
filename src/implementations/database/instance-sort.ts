@@ -57,6 +57,17 @@ function pageEnd(stage: QueryStage | undefined): number {
     : Infinity;
 }
 
+/** Whether only filters stand between `sort` and a count of the rows, which is the same in any order. */
+export function IsOnlyCounted(
+  stages: QueryStage[],
+  sort: QueryStage<"orderBy">,
+): boolean {
+  const next = stages
+    .slice(stages.indexOf(sort) + 1)
+    .find(({ stage }) => stage !== "filter");
+  return IsQueryStage(next, "count") && !next.options?.field;
+}
+
 /**
  * The term and stages that answer `stages` over `term`: both unchanged, unless `stages` start by
  * sorting a whole instance by a declared index of one top-level field. A page of its first rows is

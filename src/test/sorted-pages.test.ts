@@ -264,7 +264,7 @@ interface Task {
   rank: number;
   state: string;
   title: string | number;
-  note?: string;
+  note?: string | null;
 }
 
 interface Selectable {
@@ -279,18 +279,19 @@ const STATES = ["open", "closed", "late"];
 const TASK_PAGE_SIZE = 7;
 /** Multiplies a position into an `_id` order unlike the order of insertion. */
 const TASK_SHUFFLE = 7;
-/** Sorts last, and holds a title no text function reads. */
+/** Sorts last, holds a title no text function reads, and is the only one with a note. */
 const LAST_TASK: Task = {
   _id: "last",
   rank: TASK_RANKS,
   state: "open",
   title: 5,
+  note: "last",
 };
 
 const taskSchema = new Schema<{ [TASKS]: Task }>(TASKS_SCHEMA_ID, {
   [TASKS]: {
     fields: { rank: "number", state: "string", title: "string" },
-    indexes: {},
+    indexes: { title: {}, note: { crossInstance: true } },
   },
 });
 
@@ -302,6 +303,10 @@ const isOpenAfterSort = (task: ValueProxy<Task>) => isOpen(task).eq(true);
 
 function tasks() {
   return taskSchema.instance().table(TASKS);
+}
+
+function everyTask() {
+  return taskSchema.instance(CROSS_INSTANCE).table(TASKS);
 }
 
 function ranked() {
@@ -332,24 +337,99 @@ async function writeToPage(predicate: Predicate): Promise<string[]> {
     .run();
 }
 
-describe("A sort that filters follow", () => {
-  before(async () => {
-    await tasks().delete().run();
-    await tasks()
-      .insert([
-        ...Array.from({ length: TASK_COUNT }, (_, position) => ({
-          _id: String((position * TASK_SHUFFLE) % TASK_COUNT).padStart(3, "0"),
-          rank: position % TASK_RANKS,
-          state: STATES[position % STATES.length],
-          title: "title",
-        })),
-        LAST_TASK,
-      ])
+async function seedTasks() {
+  await tasks().delete().run();
+  await tasks()
+    .insert([
+      ...Array.from({ length: TASK_COUNT }, (_, position) => ({
+        _id: String((position * TASK_SHUFFLE) % TASK_COUNT).padStart(3, "0"),
+        rank: position % TASK_RANKS,
+        state: STATES[position % STATES.length],
+        title: "title",
+      })),
+      LAST_TASK,
+    ])
+    .run();
+}
+
+async function deleteTasks() {
+  await tasks().delete().run();
+}
+
+describe("A sort that only a count follows", () => {
+  before(seedTasks);
+  afterEach(() => mock.restoreAll());
+  after(deleteTasks);
+
+  it("is left out of the query, unlike a sort of every row to count them", () => {
+    const counted = {
+      "a comparison": ranked().filter(isOpen).count(),
+      "a predicate of another shape": ranked().filter(isOpenAfterSort).count(),
+      "the rows of a group": tasks().group("state", (rows) =>
+        rows.orderBy("rank").filter(isOpen).count(),
+      ),
+    } satisfies Record<string, Selectable>;
+    for (const [name, query] of Object.entries(counted)) {
+      assert.deepEqual(filtersAroundSort(query), [true], name);
+    }
+  });
+
+  it("answers for rows it could not sort, in a group too, unlike a sort that reads a field of a text", async () => {
+    const sorted = tasks().orderBy("title.fr");
+    await assert.rejects(sorted.run(), /non-object/);
+    assert.equal(await sorted.count().run(), TASK_COUNT + 1);
+    assert.equal(
+      await sorted.filter(isOpen).count().run(),
+      await tasks().filter(isOpen).count().run(),
+    );
+    const counts = await tasks()
+      .group("state", (rows) => rows.orderBy("title.fr").count())
       .run();
+    assert.equal(
+      counts.reduce((total, count) => total + count, 0),
+      TASK_COUNT + 1,
+    );
   });
-  after(async () => {
-    await tasks().delete().run();
+
+  it("still chooses the rows of a page, unlike a sort left out before a slice", async () => {
+    const page = tasks().orderBy("state").slice(0, TASK_PAGE_SIZE);
+    const isClosed = (task: ValueProxy<Task>) => task.key("state").eq("closed");
+    assert.equal(await page.filter(isClosed).count().run(), TASK_PAGE_SIZE);
   });
+
+  it("still orders the ties of a sort whose page is counted, unlike a sort left out unless a slice comes next", async () => {
+    const page = tasks()
+      .orderBy("rank", "desc")
+      .orderBy("state")
+      .slice(0, TASK_PAGE_SIZE);
+    const isTopRank = (task: ValueProxy<Task>) =>
+      task.key("rank").eq(TASK_RANKS - 1);
+    assert.equal(await page.filter(isTopRank).count().run(), TASK_PAGE_SIZE);
+  });
+
+  it("still counts the null of a field, unlike a sort left out whose count then reads an index that holds none", async () => {
+    await tasks().getAll("000").update({ note: null }).run();
+    assert.equal(await everyTask().orderBy("rank").count("note").run(), 2);
+  });
+
+  it("counts the rows an index across instances lacks, unlike a count of the rows in the index", async () => {
+    const sorted = everyTask().orderBy("note");
+    assert.equal(await sorted.count().run(), TASK_COUNT + 1);
+  });
+
+  it("warns of no missing index across instances, unlike a sort left out after the warning its page logs", async () => {
+    const warn = mock.method(Logger, "Warn", () => undefined);
+    const sorted = everyTask().orderBy("title");
+    assert.equal(await sorted.count().run(), TASK_COUNT + 1);
+    assert.equal(warn.mock.callCount(), 0);
+    await sorted.slice(0, TASK_PAGE_SIZE).run();
+    assert.equal(warn.mock.callCount(), 1);
+  });
+});
+
+describe("A sort that filters follow", () => {
+  before(seedTasks);
+  after(deleteTasks);
 
   it("reads only the rows they keep, and filters its answer again: neither every row nor a bare sort", () => {
     const safe = {
@@ -387,7 +467,7 @@ describe("A sort that filters follow", () => {
       "a filter after a page": ranked().slice(0, 9).filter(isOpen),
       "mapped rows": renamed.orderBy("rank").filter(isOpen),
       "the rows of a group": tasks().group("state", (rows) =>
-        rows.orderBy("rank").filter(isOpen).count(),
+        rows.orderBy("rank").filter(isOpen).slice(0, 9),
       ),
       "the left side of a union": ranked()
         .filter(isOpen)
