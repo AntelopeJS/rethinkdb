@@ -109,7 +109,7 @@ const KEY_RENDERINGS: Record<KeyClass, (key: TermJson) => TermJson> = {
  * The row a declaration reads, from a stored row: `_id` rendered from the primary key, each
  * declared field as its kind or null, and every undeclared field dropped.
  */
-function NormalizedRow(table: ExternalTable, row: TermJson) {
+export function NormalizedRow(table: ExternalTable, row: TermJson) {
   const normalized: Record<string, TermJson> = {};
   if (table.key) {
     normalized[ID_FIELD] = KEY_RENDERINGS[table.key]([

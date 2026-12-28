@@ -66,4 +66,11 @@ describe("lookup of an external field holding a list of keys", () => {
     const rows = await LookedUp(emails, "email", Customers().orderBy("name"));
     expect(rows).to.deep.equal(await PlainReads());
   });
+
+  it("replaces the list with the matching row of a sorted page, not with every row a native index finds", async () => {
+    const emails = ["user98@example.com", "user99@example.com"];
+    const lastByName = await Customers().get(CustomerId(99)).run();
+    const page = Customers().orderBy("name", "desc").slice(0, 1);
+    expect(await LookedUp(emails, "email", page)).to.deep.equal([lastByName]);
+  });
 });

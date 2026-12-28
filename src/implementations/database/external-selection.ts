@@ -5,6 +5,7 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import { executeBounded, executeTermJson } from "../../connection";
 import { ExternalDatabaseName, GetOptions } from "../../config";
 import type { ExternalTable, KeyClass } from "./external-descriptor";
+import { SortedPage } from "./external-page";
 import {
   Func,
   KeyExpression,
@@ -120,7 +121,7 @@ export class ExternalReads {
   public readonly table: ExternalTable;
 
   public constructor(
-    schemaId: string,
+    private readonly schemaId: string,
     tableName: string,
     instanceId: string | typeof CROSS_INSTANCE | undefined,
   ) {
@@ -337,7 +338,6 @@ export class ExternalReads {
    * lacks last. Undefined when it cannot. A `multi` index cannot: it holds a row once per element.
    */
   public indexedOrder(
-    schemaId: string,
     term: TermJson,
     stage: QueryStage | undefined,
   ): TermJson[] | undefined {
@@ -348,7 +348,7 @@ export class ExternalReads {
     const index: string = stage.options.index;
     const native = this.isPrimary(index)
       ? this.table.primaryKey
-      : this.nativeIndex(schemaId, index);
+      : this.nativeIndex(this.schemaId, index);
     if (!native || this.table.multiIndexes.includes(native)) {
       return undefined;
     }
@@ -420,14 +420,16 @@ export class ExternalReads {
   /**
    * The rows `stages` read from native selections, one after the other, normalized, and the stages
    * left to apply to them. The first filters run on the stored rows while each one names the fields
-   * it reads. When the stages left only count the rows, the stored rows are answered as they are,
-   * since that answer depends on no field.
+   * it reads. When `sortsPage` and no filter did, a sort and a page that come first run on the
+   * stored rows. When the stages left only count the rows, the stored rows are answered as they
+   * are, since that answer depends on no field.
    */
   public rows(
     selections: TermJson[],
     singleElement: boolean,
     stages: QueryStage[],
     context: DecodingContext,
+    sortsPage: boolean,
   ) {
     const moved =
       selections.length > 1 ? this.sidePredicates(stages, context) : [];
@@ -450,6 +452,14 @@ export class ExternalReads {
       }
       term = [TermType.FILTER, [term, predicate]];
       left = left.slice(1);
+    }
+    const page =
+      sortsPage && !singleElement && left.length === stages.length
+        ? SortedPage(this.table, this.schemaId, term, left)
+        : undefined;
+    if (page) {
+      term = page;
+      left = left.slice(2);
     }
     const isCounted = !singleElement && IsRowCount(left);
     return {
