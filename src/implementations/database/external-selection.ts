@@ -10,6 +10,7 @@ import {
   KeyExpression,
   KeyValue,
   Normalized,
+  SafeRowPredicate,
   StoredRowPredicate,
 } from "./external-read";
 import { InKeyOrder } from "./key-order";
@@ -24,9 +25,12 @@ import {
   PRIMARY_KEY_BYTES,
   type QueryStage,
   ReadPath,
+  StageNamed,
 } from "./utils";
 
 const ID_FIELD = "_id";
+/** The stages that read the filtered rows of an index order no further than their answer needs. */
+const PAGE_STAGES = new Set(["slice", "nth", "count"]);
 const UNSCOPED_INSTANCES: readonly (string | symbol | undefined)[] = [
   undefined,
   "",
@@ -327,14 +331,14 @@ export class ExternalReads {
 
   /**
    * An `orderBy` that comes first, on the primary key or a native index, sorts the table by that
-   * index before normalizing; undefined when it cannot. A `multi` index cannot: it holds a row once
-   * per element.
+   * index before normalizing: the selections to read one after the other, the rows a secondary index
+   * lacks last. Undefined when it cannot. A `multi` index cannot: it holds a row once per element.
    */
   public indexedOrder(
     schemaId: string,
     term: TermJson,
     stage: QueryStage | undefined,
-  ): TermJson | undefined {
+  ): TermJson[] | undefined {
     const isTable = Array.isArray(term) && term[0] === TermType.TABLE;
     if (!isTable || stage?.stage !== "orderBy") {
       return undefined;
@@ -354,14 +358,10 @@ export class ExternalReads {
       { index: indexValue },
     ];
     return this.isPrimary(index)
-      ? ordered
+      ? [ordered]
       : [
-          TermType.UNION,
-          [
-            ordered,
-            this.unindexed(InKeyOrder(term), this.table.indexes[native] ?? []),
-          ],
-          { interleave: false },
+          ordered,
+          this.unindexed(InKeyOrder(term), this.table.indexes[native] ?? []),
         ];
   }
 
@@ -389,19 +389,57 @@ export class ExternalReads {
   }
 
   /**
-   * The rows `stages` read from a native selection, normalized, and the stages left to apply to
-   * them. The first filters run on the stored rows while each one names the fields it reads. When
-   * the stages left only count the rows, the stored rows are answered as they are, since that
-   * answer depends on no field.
+   * The predicates of the filters that open `stages`, for each side of an index order to run in the
+   * reads of its shards. There are none unless every one can move and only a page or a count
+   * follows: a side filters rows past the page, so a predicate or a later stage that can fail on a
+   * row would fail a page that ends before that row.
+   */
+  private sidePredicates(
+    stages: QueryStage[],
+    context: DecodingContext,
+  ): TermJson[] {
+    const end = stages.findIndex(({ stage }) => stage !== "filter");
+    if (end !== -1 && !PAGE_STAGES.has(stages[end].stage)) {
+      return [];
+    }
+    const filters = end === -1 ? stages : stages.slice(0, end);
+    const predicates = filters.map((stage) =>
+      SafeRowPredicate(
+        this.table,
+        StageNamed(stage, "filter").args[0],
+        context,
+      ),
+    );
+    return predicates.every((predicate) => predicate !== undefined)
+      ? predicates
+      : [];
+  }
+
+  /**
+   * The rows `stages` read from native selections, one after the other, normalized, and the stages
+   * left to apply to them. The first filters run on the stored rows while each one names the fields
+   * it reads. When the stages left only count the rows, the stored rows are answered as they are,
+   * since that answer depends on no field.
    */
   public rows(
-    selection: TermJson,
+    selections: TermJson[],
     singleElement: boolean,
     stages: QueryStage[],
     context: DecodingContext,
   ) {
-    let term = selection;
-    let left = stages;
+    const moved =
+      selections.length > 1 ? this.sidePredicates(stages, context) : [];
+    const sides = selections.map((selection) =>
+      moved.reduce<TermJson>(
+        (rows, predicate) => [TermType.FILTER, [rows, predicate]],
+        selection,
+      ),
+    );
+    let term: TermJson =
+      sides.length > 1
+        ? [TermType.UNION, sides, { interleave: false }]
+        : sides[0];
+    let left = stages.slice(moved.length);
     while (!singleElement && left[0]?.stage === "filter") {
       const [func] = left[0].args;
       const predicate = StoredRowPredicate(this.table, func, context);
