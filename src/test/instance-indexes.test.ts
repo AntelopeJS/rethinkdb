@@ -6,6 +6,7 @@ import {
   CROSS_INSTANCE,
   Schema,
   type SchemaDefinition,
+  type Stream,
 } from "@antelopejs/interface-database";
 
 import { Logger } from "../utils/logger";
@@ -120,6 +121,9 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
+const isRanked: Parameters<Stream<Item>["filter"]>[0] = (item) =>
+  item.key("rank").default(1).ge(1);
+
 function buildTerm(query: Selectable): TermJson {
   return SelectionQuery.buildTermJson(
     query.build(),
@@ -219,6 +223,10 @@ describe("Instance-prefixed indexes", function () {
   it("keeps scoped between results", scopedBetween);
   it("keeps scoped orderBy unindexed", scopedOrderBy);
   it("uses the unprefixed index for crossInstance indexes", crossInstanceIndex);
+  it(
+    "keeps the index of a cross-instance sort that a filter follows, which leaves out the documents missing the field",
+    crossInstanceFilteredSort,
+  );
   it(
     "warns once per index for unindexed cross-instance reads",
     crossInstanceWarning,
@@ -366,6 +374,15 @@ async function crossInstanceIndex() {
   assert.equal(warn.mock.callCount(), 0);
 }
 
+async function crossInstanceFilteredSort() {
+  const items = schema.instance(CROSS_INSTANCE).table(TABLE);
+  const sorted: Item[] = await items.orderBy("category").filter(isRanked).run();
+  assert.deepEqual(
+    sorted.map((item) => item._id),
+    ["a1", "a3", "b1", "a2", "b2"],
+  );
+}
+
 async function crossInstanceScan() {
   mock.method(Logger, "Warn", () => undefined);
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
@@ -432,6 +449,8 @@ async function crossInstanceWarning() {
   const warn = mock.method(Logger, "Warn", () => undefined);
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
   const labels = schema.instance(CROSS_INSTANCE).table(LABELS);
+  buildTerm(labels.lookup(items.pluck("status"), "tag", "status"));
+  assert.equal(warn.mock.callCount(), 0);
   buildTerm(labels.lookup(items, "tag", "tags"));
   buildTerm(items.count("tags"));
   buildTerm(items.distinct("tags"));
@@ -443,7 +462,7 @@ async function crossInstanceWarning() {
   buildTerm(items.filter((item) => item.key("status").eq("open")));
   assert.equal(warn.mock.callCount(), 2);
   assert.match(String(warn.mock.calls[1].arguments[0]), /index 'status'/);
-  buildTerm(items.orderBy("status_rank"));
+  buildTerm(items.orderBy("status_rank").filter(isRanked));
   buildTerm(items.distinct("category"));
   assert.equal(warn.mock.callCount(), 3);
 }

@@ -125,12 +125,25 @@ export type SubQueryDecoder = (
 export class DecodingContext {
   public args: Record<number, ArgumentProvider> = {};
 
-  /** @param decodeSubQuery decodes each query nested in what this context decodes */
-  public constructor(private readonly decodeSubQuery: SubQueryDecoder) {}
+  /**
+   * @param decodeSubQuery decodes each query nested in what this context decodes
+   * @param isUnionSide whether this context decodes the right side of a union
+   */
+  public constructor(
+    private readonly decodeSubQuery: SubQueryDecoder,
+    public readonly isUnionSide = false,
+  ) {}
 
   /** The query `stages` record, decoded in this context. */
   public subQuery(stages: QueryStage[]): SubQuery {
     return this.decodeSubQuery(stages, this);
+  }
+
+  /** The query `stages` record, decoded in this context as the right side of a union. */
+  public unionSide(stages: QueryStage[]): SubQuery {
+    const side = new DecodingContext(this.decodeSubQuery, true);
+    side.args = this.args;
+    return side.subQuery(stages);
   }
 
   /** A context that binds no argument and decodes nested queries as this one does. */

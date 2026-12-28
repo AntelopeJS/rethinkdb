@@ -5,11 +5,18 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import { executeBounded, executeTermJson } from "../../connection";
 import { ExternalDatabaseName, GetOptions } from "../../config";
 import type { ExternalTable, KeyClass } from "./external-descriptor";
-import { Func, KeyExpression, KeyValue, Normalized } from "./external-read";
+import {
+  Func,
+  KeyExpression,
+  KeyValue,
+  Normalized,
+  StoredRowPredicate,
+} from "./external-read";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
   DistinctKeys,
+  type DecodingContext,
   GetAllKeys,
   IsText,
   IsTextList,
@@ -382,17 +389,33 @@ export class ExternalReads {
   }
 
   /**
-   * The rows `stages` read from a native selection, normalized; the stored rows themselves when
-   * `stages` only count them, since that answer depends on no field.
+   * The rows `stages` read from a native selection, normalized, and the stages left to apply to
+   * them. The first filters run on the stored rows while each one names the fields it reads. When
+   * the stages left only count the rows, the stored rows are answered as they are, since that
+   * answer depends on no field.
    */
-  public normalized(
-    term: TermJson,
+  public rows(
+    selection: TermJson,
     singleElement: boolean,
-    stages: QueryStage[] = [],
-  ): TermJson {
-    return !singleElement && IsRowCount(stages)
-      ? term
-      : Normalized(this.table, term, singleElement);
+    stages: QueryStage[],
+    context: DecodingContext,
+  ) {
+    let term = selection;
+    let left = stages;
+    while (!singleElement && left[0]?.stage === "filter") {
+      const [func] = left[0].args;
+      const predicate = StoredRowPredicate(this.table, func, context);
+      if (!predicate) {
+        break;
+      }
+      term = [TermType.FILTER, [term, predicate]];
+      left = left.slice(1);
+    }
+    const isCounted = !singleElement && IsRowCount(left);
+    return {
+      term: isCounted ? term : Normalized(this.table, term, singleElement),
+      stages: left,
+    };
   }
 
   /**
@@ -413,7 +436,8 @@ export class ExternalReads {
               TermType.MAP,
               [LookupKeys(local), Func((value) => KeyExpression(key, value))],
             ]);
-      return this.normalized(GetAllKeys(this.tableTerm(), keys), false);
+      const rows = GetAllKeys(this.tableTerm(), keys);
+      return Normalized(this.table, rows, false);
     }
     const native = this.nativeIndex(schemaId, otherKey);
     if (!native) {
@@ -421,6 +445,6 @@ export class ExternalReads {
     }
     const keys = SecondaryKeys(LookupKeys(local));
     const rows = GetAllKeys(this.tableTerm(), keys, { index: native });
-    return this.normalized(this.once(native, rows), false);
+    return Normalized(this.table, this.once(native, rows), false);
   }
 }

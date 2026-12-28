@@ -206,20 +206,21 @@ export class SelectionQuery {
 
     this.external?.refuseFeed(streamStages);
     this.rawTarget = this.term;
+    this.streamStages = streamStages;
     if (this.external && (!writeStage || streamStages.length > 0)) {
       const ordered = this.external.indexedOrder(
         this.schemaId,
         this.term,
         streamStages[0],
       );
-      this.term = this.external.normalized(
+      this.streamStages = ordered ? streamStages.slice(1) : streamStages;
+      ({ term: this.term, stages: streamStages } = this.external.rows(
         ordered ?? this.term,
         this.singleElement,
-        streamStages,
-      );
-      streamStages = ordered ? streamStages.slice(1) : streamStages;
+        this.streamStages,
+        this.context,
+      ));
     }
-    this.streamStages = streamStages;
 
     if (streamStages.length > 0) {
       const result = applyStreamStages(
