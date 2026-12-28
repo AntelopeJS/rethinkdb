@@ -125,6 +125,15 @@ describe("pages of external rows that share the sorted value", function () {
     });
   }
 
+  it("are counted without the sort no index serves, unlike a sort that reads a field of a text to count the rows", async () => {
+    const sorted = shipments.instance().table(TABLE).orderBy("note.fr");
+    expect(await sorted.count().run()).to.equal(SHIPMENT_COUNT);
+    const byAir = sorted.filter((row) => row.key("carrier").eq("air"));
+    expect(await byAir.count().run()).to.equal(
+      SHIPMENT_COUNT / CARRIERS.length,
+    );
+  });
+
   it("hold each row of a union of tables with different primary keys once, when a write lands between two pages", async () => {
     const instance = shipments.instance();
     const customers = instance.table(CUSTOMERS);
