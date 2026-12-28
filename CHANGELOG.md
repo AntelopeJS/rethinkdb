@@ -10,6 +10,23 @@
 - `cursor()` and `for await` now reject with the server's error when it refuses the query. Before, they ended as if there were no rows.
 - `nth()` past the end of a stream answers `undefined` instead of rejecting.
 - `group()` by a declared index groups by the fields the index reads. A compound index gives the mapper an object of its fields.
+- `merge()` replaces a nested object. Before, it merged the two nested objects into each other.
+- `getAll` and `between` answer each document once. Before, they repeated it once per matching entry of a `multi` index and once per repeated key, and an update through them ran as many times.
+- `hasfields` finds a field that holds null. To skip nulls, filter with `row.key("phone").ne(undefined)`.
+- `strlen` counts a combining mark as a codepoint of its own, so an "e" followed by a combining accent counts 2.
+- `default()` on a stream replaces each null element. After `key(field)`, it also answers one element per document without the field.
+- `do()` after `distinct()` receives the whole list. Before, it ran once per document.
+- A `lookup` from a document whose key is null or missing answers null. Before, it found the document whose key is the empty text.
+- An `orderBy` by a `crossInstance` index under `CROSS_INSTANCE` also answers the documents whose field is missing, null or an object: first when ascending, last when descending. An ascending first page takes longer on a large table, since it counts the table and the index.
+- `union()` answers every element of the first stream, then those of the second. Before, it mixed them.
+- An insert of documents computed by the database answers the key of each document it stored, up to 100,000 keys.
+- `join`, `count(field)` and `distinct(field)` accept documents without the field, `between` accepts a null bound, and `replace` accepts a computed document. Before, they rejected.
+- On an external instance, `undefined` counts as left out in every write: `update` keeps the stored value, and `replace` removes the field. Before, both stored null.
+- On an external instance, a write stores a `tenant_id` or an `_instance` that the schema declares. Before, it dropped the field, and an upsert erased the stored value.
+- On an external instance, a write whose `_id` is null, a document or a date is refused. Before, an insert stored the row under the empty text.
+- On an external instance, a row whose array key holds a boolean or a date can be read and written by `_id`. Before, a write after a `filter` skipped it without an error.
+- On an external instance, `DuplicateKeyError.index` is `"_id"`. Before, it was the name of the native key field.
+- `DescribeRelations` rejects when it cannot read the sample of a table. Before, it answered no columns.
 
 ## v1.10.14
 
