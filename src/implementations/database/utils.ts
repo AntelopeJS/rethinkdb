@@ -70,6 +70,11 @@ export function IsListTerm(value: TermJson): TermJson {
   return [TermType.EQ, [[TermType.TYPE_OF, [value]], "ARRAY"]];
 }
 
+/** Whether `term` reads a whole table. */
+export function IsTableTerm(term: TermJson): boolean {
+  return Array.isArray(term) && term[0] === TermType.TABLE;
+}
+
 /** The most bytes of a text the server stores as a primary key. */
 export const PRIMARY_KEY_BYTES = 127;
 

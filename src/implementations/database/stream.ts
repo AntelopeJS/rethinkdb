@@ -4,20 +4,19 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
 import {
   buildGroupKey,
-  buildIndexedOrderBy,
   buildIndexScanValues,
   type DeclaredIndex,
-  warnUnindexedCrossInstance,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand } from "./expression";
 import { handleDefault, handleKey, withKeyFallbacks } from "./field-stages";
 import { SortInstance } from "./instance-sort";
-import { InKeyOrder } from "./key-order";
+import { handleOrderBy } from "./order-by";
 import { PluckedLookup } from "./plucked-lookup";
 import { FiltersBeforeSort } from "./sort-filters";
 import {
   allocateArgNumber,
   type DecodingContext,
+  IsTableTerm,
   LookupKeys,
   type QueryStage,
   ReadPath,
@@ -74,6 +73,7 @@ export function applyStreamStages(
   let term = start.term;
   let isChangeStream = false;
   let singleElement = initialSingleElement;
+  const isFeed = stages.some(({ stage }) => stage === "changes");
 
   for (const stage of withKeyFallbacks(start.stages)) {
     if (stage.stage === "changes") {
@@ -87,7 +87,15 @@ export function applyStreamStages(
       continue;
     }
     if (stage.stage === "orderBy") {
-      term = handleOrderBy(term, stage, context, table, stages);
+      const filters =
+        table.isWritten || context.isUnionSide
+          ? []
+          : FiltersBeforeSort(stages, stage);
+      const rows = filters.reduce(
+        (read, filter) => handleFilter(read, filter, context),
+        term,
+      );
+      term = handleOrderBy(term, rows, stage, { ...table, isFeed });
       continue;
     }
     const handler = STREAM_STAGE_MAP.get(stage.stage);
@@ -359,72 +367,6 @@ function handleGroup(
   return [TermType.MAP, [ungrouped, mapperFunc]];
 }
 
-function isTableTerm(term: TermJson): boolean {
-  return Array.isArray(term) && term[0] === TermType.TABLE;
-}
-
-function buildNonIndexedOrderBy(
-  prev: TermJson,
-  indexName: string,
-  schemaId: string,
-  tableName: string,
-  isDescending: boolean,
-): TermJson {
-  const index = GetIndex(schemaId, tableName, indexName);
-  const direction = isDescending ? TermType.DESC : TermType.ASC;
-  const indexFields = index.fields ?? [indexName];
-  const fields = indexFields.map((field) => [
-    direction,
-    [field.includes(".") ? rowFunction((row) => ReadPath(row, field)) : field],
-  ]);
-
-  if (fields.length === 1) {
-    return [TermType.ORDER_BY, [prev, fields[0]]];
-  }
-  return [TermType.ORDER_BY, [prev, ...fields]];
-}
-
-/**
- * Chooses the index on the bare table, before a read sorted in memory runs the filters of
- * {@link FiltersBeforeSort}.
- * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
- * one holds a document once per element.
- * A scoped orderBy that reaches this handler stays unindexed: an index would drop documents missing
- * the field.
- */
-function handleOrderBy(
-  prev: TermJson,
-  stage: QueryStage<"orderBy">,
-  context: DecodingContext,
-  { schemaId, tableName, isWritten }: StreamTable,
-  stages: QueryStage[],
-): TermJson {
-  const { options } = stage;
-  const indexName = options.index;
-  const isDescending = options.direction === "desc";
-
-  const definition = FindIndex(schemaId, tableName, indexName);
-  if (definition && !definition.multi && isTableTerm(prev)) {
-    if (definition.crossInstance) {
-      return buildIndexedOrderBy(prev, indexName, isDescending);
-    }
-    warnUnindexedCrossInstance({ schemaId, tableName, indexName, definition });
-  }
-  const filters =
-    isWritten || context.isUnionSide ? [] : FiltersBeforeSort(stages, stage);
-  const rows = filters.reduce(
-    (term, filter) => handleFilter(term, filter, context),
-    prev,
-  );
-  return buildNonIndexedOrderBy(
-    isWritten ? prev : InKeyOrder(rows),
-    indexName,
-    schemaId,
-    tableName,
-    isDescending,
-  );
-}
-
 function handleSlice(
   prev: TermJson,
   stage: QueryStage,
@@ -473,7 +415,7 @@ function buildFieldDistinct(
   schemaId: string,
   tableName: string,
 ): TermJson {
-  if (!isTableTerm(prev)) {
+  if (!IsTableTerm(prev)) {
     return buildMappedDistinct(prev, field);
   }
   if (HasCrossInstanceIndex(schemaId, tableName, field)) {

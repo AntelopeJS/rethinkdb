@@ -116,7 +116,7 @@ function buildIndexValue(
 }
 
 /** The `hasFields` argument that requires `path`, nested one object per dot. */
-function requiredPath(path: string): TermJson {
+export function requiredPath(path: string): TermJson {
   return path
     .split(".")
     .reduceRight<TermJson>((inner, key) => ({ [key]: inner }), true);
