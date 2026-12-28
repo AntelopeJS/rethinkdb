@@ -13,6 +13,7 @@ interface Ticket {
   status: string;
   queue: string;
   note: string;
+  rank?: number | null;
   agent?: string;
 }
 
@@ -33,12 +34,33 @@ const TICKETS_PER_INSTANCE = 600;
 const AGENT_QUEUES = ["billing", "billing", "sales", "sales"];
 const PAGE_SIZE = 50;
 const NOTE_LENGTH = 2000;
+/** More rows than a page may read through an index, so the last pages are sorted in memory. */
+const RANKED_TICKETS = 1200;
+const RANKS: Array<(position: number) => Pick<Ticket, "rank">> = [
+  () => ({}),
+  () => ({ rank: null }),
+  () => ({ rank: 1 }),
+  (position) => ({ rank: position }),
+];
+const RANKINGS = {
+  "that lack the field": RANKS[0],
+  "that hold null": RANKS[1],
+  "that share a number": RANKS[2],
+  "of every kind": (position) => RANKS[position % RANKS.length](position),
+} satisfies Record<string, (position: number) => Pick<Ticket, "rank">>;
+/** Multiplies a position into an `_id` order unlike the order of insertion. */
+const SHUFFLE = 7;
 const SUITE_TIMEOUT_MS = 120_000;
 
 const schema = new Schema<{ [TABLE]: Ticket; [AGENTS]: Agent }>(SCHEMA_ID, {
   [TABLE]: {
-    fields: { status: "string", queue: "string", note: "string" },
-    indexes: { status: {} },
+    fields: {
+      status: "string",
+      queue: "string",
+      note: "string",
+      rank: "number",
+    },
+    indexes: { status: {}, rank: {} },
   },
   [AGENTS]: { fields: { queue: "string" }, indexes: {} },
 });
@@ -110,15 +132,37 @@ async function seedTickets() {
   }
 }
 
+/** Replaces the tickets of one instance by ranked ones, and answers them in ascending order: no rank, null, then each rank, ties by `_id`. */
+async function seedRankedTickets(
+  rankOf: (position: number) => Pick<Ticket, "rank">,
+): Promise<Ticket[]> {
+  const ranked = Array.from({ length: RANKED_TICKETS }, (_, position) => ({
+    _id: String((position * SHUFFLE) % RANKED_TICKETS).padStart(4, "0"),
+    status: "open",
+    queue: "sales",
+    note: "x".repeat(NOTE_LENGTH),
+    ...rankOf(position),
+  }));
+  await tickets("north").delete().run();
+  await tickets("north").insert(ranked).run();
+  const place = ({ rank }: Pick<Ticket, "rank">) =>
+    rank === undefined ? -2 : (rank ?? -1);
+  return ranked.sort(
+    (left, right) =>
+      place(left) - place(right) || Number(left._id) - Number(right._id),
+  );
+}
+
 async function listEveryPageWhileRowsGrow(
   read: () => Stream<Ticket>,
   direction: Direction,
   total: number,
+  field: "queue" | "rank" = "queue",
 ): Promise<Ticket[]> {
   const listed: Ticket[] = [];
   for (let offset = 0; offset < total; offset += PAGE_SIZE) {
     const page = await read()
-      .orderBy("queue", direction)
+      .orderBy(field, direction)
       .slice(offset, PAGE_SIZE)
       .run();
     listed.push(...page);
@@ -175,6 +219,26 @@ describe("Pages of rows that share the sorted value", function () {
         assert.deepEqual(
           queues,
           direction === "asc" ? sorted : sorted.reverse(),
+        );
+      });
+    }
+  }
+
+  for (const [name, rankOf] of Object.entries(RANKINGS)) {
+    for (const direction of ["asc", "desc"] as const) {
+      it(`keep one order past the last page the index answers, for rows ${name} sorted ${direction}`, async () => {
+        const ascending = await seedRankedTickets(rankOf);
+        const listed = await listEveryPageWhileRowsGrow(
+          () => tickets("north"),
+          direction,
+          RANKED_TICKETS,
+          "rank",
+        );
+        const expected =
+          direction === "asc" ? ascending : [...ascending].reverse();
+        assert.deepEqual(
+          listed.map((ticket) => ticket._id),
+          expected.map((ticket) => ticket._id),
         );
       });
     }

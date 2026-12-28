@@ -22,6 +22,9 @@ const RESERVED_INDEX_SUFFIXES = [INSTANCE_INDEX_SUFFIX, REBUILD_INDEX_SUFFIX];
 const ARRAY_TYPE_NAME = "ARRAY";
 const TEXT_TYPE_NAME = "STRING";
 const PLAIN_TYPE_NAMES = ["NUMBER", "BOOL", "PTYPE<TIME>"];
+const SORTED_TYPE_NAMES = ["NUMBER", "PTYPE<TIME>", TEXT_TYPE_NAME];
+/** Seconds before any time a document holds. */
+const EARLIEST_EPOCH = -1e300;
 /** Text every primary key read accepts: no NUL and at most 126 bytes, a character taking up to 4. */
 const PRIMARY_KEY_TEXT = "^(?:[\\x01-\\x7f]{0,126}|[^\\x00]{0,31})$";
 
@@ -55,6 +58,19 @@ export interface IndexedReadTarget extends DeclaredIndex {
   table: TermJson;
   source: TermJson;
   tenantId?: string;
+}
+
+export interface InstanceScope {
+  table: TermJson;
+  tenantId: string;
+}
+
+/** A sort of every row of one instance by `field`, the one field its declared index reads. */
+interface InstanceSort extends InstanceScope {
+  indexName: string;
+  definition: IndexDefinition;
+  field: string;
+  isDescending: boolean;
 }
 
 const warnedIndexes = new Map<string, Map<string, Set<string>>>();
@@ -278,6 +294,125 @@ export function buildInstanceScope(
   tenantId: string,
 ): TermJson {
   return [TermType.GET_ALL, [table, tenantId], { index: TENANT_ID_FIELD }];
+}
+
+/** The one top-level field an index reads, one entry per document; undefined for any other index. */
+export function sortedField(
+  indexName: string,
+  definition: IndexDefinition,
+): string | undefined {
+  const [field, ...others] = indexedFields(indexName, definition);
+  const isOneField = others.length === 0 && !field.includes(".");
+  return isOneField && !definition.multi ? field : undefined;
+}
+
+export function buildIndexedOrderBy(
+  rows: TermJson,
+  index: string,
+  isDescending: boolean,
+): TermJson {
+  const order: TermJson = isDescending ? [TermType.DESC, [index]] : index;
+  return [TermType.ORDER_BY, [rows], { index: order }];
+}
+
+/** Every row of one instance in `_id` order. */
+export function buildInstanceInKeyOrder(
+  { table, tenantId }: InstanceScope,
+  isDescending: boolean,
+): TermJson {
+  const rows: TermJson = [
+    TermType.BETWEEN,
+    [table, tenantId, tenantId],
+    { index: TENANT_ID_FIELD, right_bound: "closed" },
+  ];
+  return buildIndexedOrderBy(rows, TENANT_ID_FIELD, isDescending);
+}
+
+/**
+ * The first `end` rows of `sort`, as an array, read from the `<name>__i` index instead of sorting
+ * the instance. The index holds every number, time and text, but not every other value: one scan
+ * finds the rows that hold another value or lack the field, and they are sorted in memory, before
+ * and after the ranges of the index as the server orders types. Tied rows come in `_id` order,
+ * descending when the sort is, as in a sort of `buildInstanceInKeyOrder`: the scan reads in that
+ * order and the server's sort is stable. The `skip` of no row keeps that order, since the server
+ * gathers a stream it turns straight into an array in any order. No term reads a field a row lacks,
+ * even to default it: the server takes about 10 µs to fail each such read.
+ */
+export function buildSortedPage(sort: InstanceSort, end: number): TermJson {
+  const { table, tenantId, indexName, definition, field, isDescending } = sort;
+  const index = instanceIndexName(indexName);
+  const hasField = (row: TermJson): TermJson => [
+    TermType.CONTAINS,
+    [[TermType.KEYS, [row]], field],
+  ];
+  const range = (low: TermJson, high: TermJson): TermJson => {
+    const bounds = [low, high].map((value) =>
+      buildInstanceKey(tenantId, definition, value),
+    );
+    const rows: TermJson = [
+      TermType.BETWEEN,
+      [table, ...bounds],
+      { index, right_bound: "closed" },
+    ];
+    return buildIndexedOrderBy(rows, index, isDescending);
+  };
+  const isLeftOver = buildFunction((row) => [
+    TermType.NOT,
+    [
+      [
+        TermType.AND,
+        [
+          hasField(row),
+          [
+            TermType.CONTAINS,
+            [
+              [TermType.MAKE_ARRAY, SORTED_TYPE_NAMES],
+              [TermType.TYPE_OF, [ReadPath(row, field)]],
+            ],
+          ],
+        ],
+      ],
+    ],
+  ]);
+  const scanned: TermJson = [
+    TermType.FILTER,
+    [buildInstanceInKeyOrder(sort, isDescending), isLeftOver],
+  ];
+  const leftOver: TermJson = [
+    TermType.COERCE_TO,
+    [[TermType.SKIP, [scanned, 0]], "array"],
+  ];
+  const direction = isDescending ? TermType.DESC : TermType.ASC;
+  const sorted = buildFunction((rows) => {
+    const where = (matches: TermBuilder): TermJson => [
+      TermType.FILTER,
+      [rows, buildFunction(matches)],
+    ];
+    const inMemory = (comparison: number): TermJson => [
+      TermType.ORDER_BY,
+      [
+        where((row) => [
+          TermType.AND,
+          [hasField(row), [comparison, [ReadPath(row, field), null]]],
+        ]),
+        [direction, [field]],
+      ],
+    ];
+    const parts = [
+      where((row) => [TermType.NOT, [hasField(row)]]),
+      inMemory(TermType.LE),
+      range(-Number.MAX_VALUE, Number.MAX_VALUE),
+      inMemory(TermType.GT),
+      range([TermType.EPOCH_TIME, [EARLIEST_EPOCH]], [TermType.MAXVAL]),
+    ];
+    return [
+      TermType.UNION,
+      isDescending ? parts.reverse() : parts,
+      { interleave: false },
+    ];
+  });
+  const rows: TermJson = [TermType.FUNCALL, [sorted, leftOver]];
+  return [TermType.COERCE_TO, [[TermType.LIMIT, [rows, end]], "array"]];
 }
 
 function warnedIndexNames(schemaId: string, tableName: string): Set<string> {
