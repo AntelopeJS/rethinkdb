@@ -76,8 +76,7 @@ function isSafeFilter(stage: QueryStage): boolean {
  * too: a sort that reads an index runs none of them before it.
  *
  * There are none when a stage before the sort may answer anything but documents, as the `arg` of a
- * group's rows may, nor when a union follows: the server answers first the source it reads first,
- * and fewer rows to sort change which one that is.
+ * group's rows may, nor when a union follows.
  */
 export function FiltersBeforeSort(
   stages: QueryStage[],

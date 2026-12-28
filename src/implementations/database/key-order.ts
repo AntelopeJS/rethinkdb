@@ -83,3 +83,18 @@ export function InKeyOrder(term: TermJson): TermJson {
     ? ranges[0]
     : [TermType.UNION, ranges, { interleave: false }];
 }
+
+/** `term` with the sides of its unions read in any order: the server refuses a change feed on an ordered union. */
+export function Interleaved(term: TermJson): TermJson {
+  if (!IsList(term)) {
+    return term;
+  }
+  const [type, args, ...options] = term;
+  if (type === TermType.FUNC || !IsList(args) || !args.every(IsTermJson)) {
+    return term;
+  }
+  const sources = args.map(Interleaved);
+  return type === TermType.UNION
+    ? [type, sources]
+    : [type, sources, ...options];
+}

@@ -11,6 +11,7 @@ import { DecodeFunction, DecodeOperand } from "./expression";
 import { handleDefault, handleKey, withKeyFallbacks } from "./field-stages";
 import { SortInstance } from "./instance-sort";
 import { handleOrderBy } from "./order-by";
+import { Interleaved } from "./key-order";
 import { PluckedLookup } from "./plucked-lookup";
 import { FiltersBeforeSort } from "./sort-filters";
 import {
@@ -117,7 +118,7 @@ function answersOneValue(stage: QueryStage): boolean {
 }
 
 function handleChanges(prev: TermJson): TermJson {
-  return [TermType.CHANGES, [prev]];
+  return [TermType.CHANGES, [Interleaved(prev)]];
 }
 
 function rowFunction(body: (row: TermJson) => TermJson | undefined): TermJson {
@@ -200,7 +201,7 @@ function handleUnion(
 ): TermJson {
   const rightStages = buildRightStages(StageNamed(stage, "union"));
   const rightTerm = context.unionSide(rightStages).buildTerm();
-  return [TermType.UNION, [prev, rightTerm]];
+  return [TermType.UNION, [prev, rightTerm], { interleave: false }];
 }
 
 function handleJoin(
