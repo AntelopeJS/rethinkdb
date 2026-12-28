@@ -131,10 +131,11 @@ function KeyOf(
   failures: [string, string][],
 ): TermJson | undefined {
   const key = RequireKey(table);
-  const byId =
-    value[ID_FIELD] === undefined
-      ? undefined
-      : KeyValue(key, Text(value[ID_FIELD]) ?? "");
+  const id = Text(value[ID_FIELD]);
+  if (id === undefined && value[ID_FIELD] !== undefined) {
+    failures.push([ID_FIELD, "expects the text of a key"]);
+  }
+  const byId = id === undefined ? undefined : KeyValue(key, id);
   const byField = KeyFieldTerm(
     Object.prototype.hasOwnProperty.call(value, table.primaryKey)
       ? value[table.primaryKey]
