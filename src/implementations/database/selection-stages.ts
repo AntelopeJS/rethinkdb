@@ -3,15 +3,48 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { DecodeFunction, DecodeValue } from "./expression";
-import { type IndexedRead, indexOptions } from "./indexes";
+import { buildIndexPredicate, type IndexedRead, indexOptions } from "./indexes";
 import { WithoutInstance } from "./instance-writes";
+import { FindIndex } from "./schema";
 import type { SelectionQuery } from "./selection";
-import { allocateArgNumber, type QueryStage, StageNamed } from "./utils";
+import {
+  allocateArgNumber,
+  DistinctKeys,
+  type QueryStage,
+  StageNamed,
+} from "./utils";
 
 type SelectionStageHandler = (query: SelectionQuery, stage: QueryStage) => void;
 
 function updateChanges(query: SelectionQuery, changes: TermJson): TermJson {
   return query.isScopedTenant() ? WithoutInstance(changes) : changes;
+}
+
+/**
+ * The rows `read` selects by `index`, each once. A `multi` index holds a row once per element, so its
+ * rows are read again by primary key, except for a change feed, which has to follow the index.
+ */
+function SelectOnce(
+  query: SelectionQuery,
+  index: string | undefined,
+  read: IndexedRead,
+): TermJson {
+  const rows = query.selectByIndex(index, read);
+  const { schemaId, tableName } = query;
+  const definition = index && FindIndex(schemaId, tableName, index);
+  const repeatsRows =
+    definition &&
+    definition.multi &&
+    (query.isScopedTenant() || definition.crossInstance) &&
+    !query.isChangeStream;
+  if (!repeatsRows) {
+    return rows;
+  }
+  const declared = { schemaId, tableName, indexName: index, definition };
+  return query.selectInScanOrder(
+    rows,
+    buildIndexPredicate(declared, read.matches),
+  );
 }
 
 const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
@@ -50,7 +83,7 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
       const read: IndexedRead = {
         lookup: (source, target) => [
           TermType.GET_ALL,
-          [source, ...keys.map(target.key)],
+          [source, ...DistinctKeys(keys).map(target.key)],
           indexOptions(target.index),
         ],
         matches: (value) => [
@@ -58,7 +91,7 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           [[TermType.MAKE_ARRAY, keys], value],
         ],
       };
-      query.setTerm(query.selectByIndex(options?.index, read));
+      query.setTerm(SelectOnce(query, options?.index, read));
     },
   ],
   [
@@ -91,7 +124,7 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           ],
         ],
       };
-      query.setTerm(query.selectByIndex(options?.index, read));
+      query.setTerm(SelectOnce(query, options?.index, read));
     },
   ],
   [

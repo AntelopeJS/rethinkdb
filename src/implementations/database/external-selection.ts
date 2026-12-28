@@ -9,6 +9,7 @@ import { Func, KeyExpression, KeyValue, Normalized } from "./external-read";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
+  DistinctKeys,
   GetAllKeys,
   IsText,
   IsTextList,
@@ -251,6 +252,18 @@ export class ExternalReads {
     ];
   }
 
+  /** The rows `read` answers from the index `native`, each once: a `multi` index holds a row once per element. */
+  private once(native: string, read: TermJson): TermJson {
+    if (!this.table.multiIndexes.includes(native)) {
+      return read;
+    }
+    const ids: TermJson = [
+      TermType.DISTINCT,
+      [[TermType.BRACKET, [read, this.table.primaryKey]]],
+    ];
+    return GetAllKeys(this.tableTerm(), ids);
+  }
+
   public getAll(
     schemaId: string,
     index: string | undefined,
@@ -258,14 +271,16 @@ export class ExternalReads {
   ): TermJson {
     if (this.isPrimary(index)) {
       const key = this.requireKey();
-      return [
-        TermType.GET_ALL,
-        [this.tableTerm(), ...keys.map((value) => KeyTerm(key, value))],
-      ];
+      const stored = keys.map((value) => KeyTerm(key, value));
+      return [TermType.GET_ALL, [this.tableTerm(), ...DistinctKeys(stored)]];
     }
     const native = this.nativeIndex(schemaId, String(index));
     if (native) {
-      return [TermType.GET_ALL, [this.tableTerm(), ...keys], { index: native }];
+      return this.once(native, [
+        TermType.GET_ALL,
+        [this.tableTerm(), ...DistinctKeys(keys)],
+        { index: native },
+      ]);
     }
     return this.filtered(schemaId, String(index), (value) => [
       TermType.CONTAINS,
@@ -288,11 +303,11 @@ export class ExternalReads {
     }
     const native = this.nativeIndex(schemaId, String(index));
     if (native) {
-      return [
+      return this.once(native, [
         TermType.BETWEEN,
         [this.tableTerm(), low, high],
         { index: native },
-      ];
+      ]);
     }
     return this.filtered(schemaId, String(index), (value) => [
       TermType.AND,
@@ -406,13 +421,6 @@ export class ExternalReads {
     }
     const keys = SecondaryKeys(LookupKeys(local));
     const rows = GetAllKeys(this.tableTerm(), keys, { index: native });
-    if (!this.table.multiIndexes.includes(native)) {
-      return this.normalized(rows, false);
-    }
-    const ids: TermJson = [
-      TermType.DISTINCT,
-      [[TermType.BRACKET, [rows, this.table.primaryKey]]],
-    ];
-    return this.normalized(GetAllKeys(this.tableTerm(), ids), false);
+    return this.normalized(this.once(native, rows), false);
   }
 }

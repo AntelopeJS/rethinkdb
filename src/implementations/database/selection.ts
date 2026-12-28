@@ -197,9 +197,8 @@ export class SelectionQuery {
       }
     }
 
-    for (const stage of preStreamStages) {
-      this.applySelectionStage(stage);
-    }
+    this.isChangeStream = streamStages.some(({ stage }) => stage === "changes");
+    preStreamStages.forEach((stage) => this.applySelectionStage(stage));
 
     if (this.scopedGet && !writeStage && streamStages[0]?.stage !== "changes") {
       this.term = [TermType.DEFAULT, [[TermType.NTH, [this.term, 0]], null]];
@@ -494,10 +493,7 @@ export class SelectionQuery {
    * by key and repeats a row several entries match, a filter does neither. `predicate` drops a row
    * updated between the two reads.
    */
-  private selectInScanOrder(
-    selection: TermJson,
-    predicate: TermJson,
-  ): TermJson {
+  public selectInScanOrder(selection: TermJson, predicate: TermJson): TermJson {
     const ids: TermJson = [
       TermType.DISTINCT,
       [[TermType.BRACKET, [selection, PRIMARY_KEY_FIELD]]],
