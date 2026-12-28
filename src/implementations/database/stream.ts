@@ -71,7 +71,7 @@ export function applyStreamStages(
     if (stage.stage === "changes") {
       isChangeStream = true;
     }
-    if (REDUCTION_STAGES.has(stage.stage)) {
+    if (answersOneValue(stage)) {
       singleElement = true;
     }
     if (stage.stage === "map" && singleElement) {
@@ -86,6 +86,14 @@ export function applyStreamStages(
   }
 
   return { term, isChangeStream, singleElement };
+}
+
+/** Whether what follows `stage` reads one value: a reduction, or the list `distinct()` answers. */
+function answersOneValue(stage: QueryStage): boolean {
+  return (
+    REDUCTION_STAGES.has(stage.stage) ||
+    (stage.stage === "distinct" && !stage.options?.field)
+  );
 }
 
 function handleChanges(prev: TermJson): TermJson {
