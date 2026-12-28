@@ -437,6 +437,8 @@ async function crossInstanceWarning() {
   const warn = mock.method(Logger, "Warn", () => undefined);
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
   const labels = schema.instance(CROSS_INSTANCE).table(LABELS);
+  buildTerm(labels.lookup(items.pluck("status"), "tag", "status"));
+  assert.equal(warn.mock.callCount(), 0);
   buildTerm(labels.lookup(items, "tag", "tags"));
   buildTerm(items.count("tags"));
   buildTerm(items.distinct("tags"));

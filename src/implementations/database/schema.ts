@@ -14,7 +14,11 @@ import {
   RegisterExternalSchema,
 } from "./external-registration";
 import { InitializeSchemaDatabase, retryWithBackoff } from "./initialize";
-import { assertNoUniqueIndexes, assertValidIndexNames } from "./indexes";
+import {
+  assertNoUniqueIndexes,
+  assertValidIndexNames,
+  readsOwnField,
+} from "./indexes";
 import {
   INSTANCE_REGISTRY_FIELD,
   INSTANCE_REGISTRY_TABLE,
@@ -135,6 +139,27 @@ export function FindIndex(
   return Object.hasOwn(table.indexes, indexId)
     ? table.indexes[indexId]
     : undefined;
+}
+
+/**
+ * Whether the keys of `name`, the primary key or a declared index, are the values of the field
+ * `name`, one per document that has it. False on a table the schema does not declare.
+ */
+export function IndexesOwnField(
+  schemaId: string,
+  tableName: string,
+  name: string,
+): boolean {
+  const isDeclared =
+    Object.hasOwn(existingSchemas, schemaId) &&
+    Object.hasOwn(GetSchema(schemaId), tableName);
+  if (!isDeclared) {
+    return false;
+  }
+  const definition = FindIndex(schemaId, tableName, name);
+  return definition
+    ? !definition.multi && readsOwnField(name, definition)
+    : name === PRIMARY_KEY_FIELD;
 }
 
 const ALWAYS_INDEXED_FIELDS = new Set([PRIMARY_KEY_FIELD, TENANT_ID_FIELD]);
