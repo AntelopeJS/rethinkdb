@@ -103,7 +103,7 @@ function DuringBound(bound: TermJson): TermJson {
 }
 
 /** ReQL merges nested objects into each other, where the contract has each field of `other` replace the whole field. */
-function ShallowMerge(value: TermJson, other: TermJson): TermJson {
+export function ShallowMerge(value: TermJson, other: TermJson): TermJson {
   const argId = allocateArgNumber();
   const incoming: TermJson = [TermType.VAR, [argId]];
   const kept: TermJson = [

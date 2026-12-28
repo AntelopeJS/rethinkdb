@@ -16,6 +16,7 @@ import {
   HasComputedKeys,
   InsertComputed,
   InsertGiven,
+  UpdateRows,
 } from "./instance-writes";
 import { ReplaceRows } from "./replace";
 import {
@@ -269,7 +270,7 @@ export class SelectionQuery {
     await WaitForSchemaReady(this.schemaId);
     const RUN_HANDLERS = {
       insert: () => this.runInsert(),
-      update: () => this.runUpdate(),
+      update: () => UpdateRows(this.term, this.newValue),
       replace: () => this.runReplace(),
       delete: () => this.runDelete(),
     } satisfies Record<WriteResultType, () => Promise<any>>;
@@ -511,12 +512,6 @@ export class SelectionQuery {
 
   public getContext(): DecodingContext {
     return this.context;
-  }
-
-  private async runUpdate() {
-    const updateTerm: TermJson = [TermType.UPDATE, [this.term, this.newValue]];
-    const result: unknown = await executeTermJson(updateTerm);
-    return IsWriteResult(result) ? result.replaced : 0;
   }
 
   private async runReplace() {
