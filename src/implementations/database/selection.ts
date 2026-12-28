@@ -216,6 +216,7 @@ export class SelectionQuery {
       this.term = this.external.normalized(
         ordered ?? this.term,
         this.singleElement,
+        streamStages,
       );
       streamStages = ordered ? streamStages.slice(1) : streamStages;
     }
@@ -231,9 +232,7 @@ export class SelectionQuery {
       );
       this.term = result.term;
       this.isChangeStream = result.isChangeStream;
-      if (result.singleElement) {
-        this.singleElement = true;
-      }
+      this.singleElement = result.singleElement;
     }
 
     if (writeStage) {

@@ -90,6 +90,14 @@ function SecondaryKeys(keys: TermJson): TermJson {
   return [TermType.DISTINCT, [[TermType.FILTER, [keys, isReadable]]]];
 }
 
+/** Whether `stages` are one `count` of whole rows, not of the distinct values of a field. */
+function IsRowCount(stages: QueryStage[]): boolean {
+  const [stage] = stages;
+  return (
+    stages.length === 1 && stage.stage === "count" && !stage.options?.field
+  );
+}
+
 /**
  * The reads of one external table, for `SelectionQuery`: the table of the configured database
  * under its own name, keys converted to the primary key's type, declared indexes resolved to the
@@ -358,8 +366,18 @@ export class ExternalReads {
     ];
   }
 
-  public normalized(term: TermJson, singleElement: boolean): TermJson {
-    return Normalized(this.table, term, singleElement);
+  /**
+   * The rows `stages` read from a native selection, normalized; the stored rows themselves when
+   * `stages` only count them, since that answer depends on no field.
+   */
+  public normalized(
+    term: TermJson,
+    singleElement: boolean,
+    stages: QueryStage[] = [],
+  ): TermJson {
+    return !singleElement && IsRowCount(stages)
+      ? term
+      : Normalized(this.table, term, singleElement);
   }
 
   /**
