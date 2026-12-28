@@ -48,15 +48,53 @@ export function IsIndexStatus(value: unknown): value is IndexStatus {
   );
 }
 
-/** Whether `value` is one sampled group: a field, a ReQL type and how many rows hold it. */
-function IsSampledGroup(value: unknown): value is [string, string, number] {
+/** The sampled rows with the same top-level fields of the same ReQL types: these pairs, and how many rows. */
+interface SampledGroup {
+  group: [field: string, type: string][];
+  reduction: number;
+}
+
+/** Whether `value` is a field and its ReQL type. */
+function IsFieldType(value: unknown): value is [field: string, type: string] {
+  return IsTextList(value) && value.length === 2;
+}
+
+/** Whether `value` is one group of sampled rows: the fields and types they share, and their count. */
+function IsSampledGroup(value: unknown): value is SampledGroup {
   return (
-    IsList(value) &&
-    value.length === 3 &&
-    IsText(value[0]) &&
-    IsText(value[1]) &&
-    IsNumber(value[2])
+    IsObject(value) &&
+    "group" in value &&
+    IsList(value.group) &&
+    value.group.every(IsFieldType) &&
+    "reduction" in value &&
+    IsNumber(value.reduction)
   );
+}
+
+/** Orders texts by code point, as the server does: the order of their UTF-8 bytes. */
+function CompareTexts(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left), Buffer.from(right));
+}
+
+/** How many rows hold each field with each type, over every group, sorted by field, then type. */
+function CountTypes(groups: SampledGroup[]): SampledType[] {
+  const fields = new Map<string, Map<string, number>>();
+  for (const { group, reduction } of groups) {
+    for (const [field, type] of group) {
+      const types = fields.get(field) ?? new Map<string, number>();
+      types.set(type, (types.get(type) ?? 0) + reduction);
+      fields.set(field, types);
+    }
+  }
+  return [...fields]
+    .flatMap(([field, types]) =>
+      [...types].map(([type, count]) => ({ field, type, count })),
+    )
+    .sort(
+      (left, right) =>
+        CompareTexts(left.field, right.field) ||
+        CompareTexts(left.type, right.type),
+    );
 }
 
 interface TableInfo {
@@ -115,26 +153,22 @@ export async function Ends(
   return first && last ? [first, last] : undefined;
 }
 
-/** The ReQL types of the top-level fields of the first rows, grouped and counted. */
+/**
+ * The ReQL types of the top-level fields of the first rows, counted. The server groups the rows by
+ * all their fields and types at once, which is faster than grouping each field of each row.
+ */
 async function SampleTypes(
   name: string,
   size = SAMPLE_SIZE,
 ): Promise<SampledType[]> {
   const groups: unknown = await Table(name)
     .limit(size)
-    .concatMap((row) =>
-      row.keys().map((key) => ({ f: key, t: row(key).typeOf() })),
-    )
-    .group("f", "t")
+    .map((row) => row.keys().map((key) => [key, row(key).typeOf()]))
+    .group((fieldTypes) => fieldTypes)
     .count()
     .ungroup()
-    .map((group) => group("group").append(group("reduction")))
     .run();
-  return IsList(groups)
-    ? groups
-        .filter(IsSampledGroup)
-        .map(([field, type, count]) => ({ field, type, count }))
-    : [];
+  return IsList(groups) ? CountTypes(groups.filter(IsSampledGroup)) : [];
 }
 
 /** Whether the first keys of a table are all uuids, which the server generates on insert. */
