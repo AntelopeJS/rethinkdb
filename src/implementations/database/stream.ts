@@ -4,11 +4,13 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
 import {
   buildGroupKey,
+  buildIndexedOrderBy,
   buildIndexScanValues,
   type DeclaredIndex,
   warnUnindexedCrossInstance,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
+import { SortInstance } from "./instance-sort";
 import { InKeyOrder } from "./key-order";
 import {
   allocateArgNumber,
@@ -63,11 +65,14 @@ export function applyStreamStages(
   table: StreamTable,
   initialSingleElement = false,
 ) {
-  let term = prev;
+  const start = table.isWritten
+    ? { term: prev, stages }
+    : SortInstance(prev, stages, table);
+  let term = start.term;
   let isChangeStream = false;
   let singleElement = initialSingleElement;
 
-  for (const stage of stages) {
+  for (const stage of start.stages) {
     if (stage.stage === "changes") {
       isChangeStream = true;
     }
@@ -378,17 +383,6 @@ function isTableTerm(term: TermJson): boolean {
   return Array.isArray(term) && term[0] === TermType.TABLE;
 }
 
-function buildIndexedOrderBy(
-  tableTerm: TermJson,
-  indexName: string,
-  isDescending: boolean,
-): TermJson {
-  const indexValue: TermJson = isDescending
-    ? [TermType.DESC, [indexName]]
-    : indexName;
-  return [TermType.ORDER_BY, [tableTerm], { index: indexValue }];
-}
-
 function buildNonIndexedOrderBy(
   prev: TermJson,
   indexName: string,
@@ -413,8 +407,8 @@ function buildNonIndexedOrderBy(
 /**
  * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
  * one holds a document once per element.
- * A scoped orderBy stays unindexed: an index would drop documents missing the
- * field.
+ * A scoped orderBy that reaches this handler stays unindexed: an index would drop documents missing
+ * the field.
  */
 function handleOrderBy(
   prev: TermJson,
