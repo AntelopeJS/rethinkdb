@@ -14,7 +14,13 @@ import type {
 
 import { ExternalDatabaseName, GetOptions, IsExternal } from "../../config";
 import { TableNames } from "../database/external-probe";
-import { DescribeTable, ListTable, ReadInfo, Summarize } from "./discovery";
+import {
+  DescribeTable,
+  ListTable,
+  ReadInfo,
+  Summarize,
+  TableStatistics,
+} from "./discovery";
 import { Sequentially, Serialized } from "./measures";
 import { ProfileTable } from "./profile";
 import { CheckTableReference } from "./reference";
@@ -52,7 +58,7 @@ export function ListRelations(schemas?: string[]): Promise<RelationSummary[]> {
     }
     const names = (await TableNames()).sort();
     return Sequentially(names, async (name) =>
-      Summarize(await ListTable(name)),
+      Summarize(await TableStatistics(name)),
     );
   });
 }

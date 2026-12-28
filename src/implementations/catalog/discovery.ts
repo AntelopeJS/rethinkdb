@@ -85,19 +85,24 @@ export async function TableInfoOf(
   return table.info().run(connection);
 }
 
-export async function ListTable(name: string): Promise<ListedTable> {
+/** What the info of a table says of it, without a read of its keys. */
+export async function TableStatistics(
+  name: string,
+): Promise<Omit<ListedTable, "uuidKeys">> {
   const info = await TableInfoOf(ExternalDatabaseName(), name);
-  const primaryKey = info.primary_key ?? DEFAULT_PRIMARY_KEY;
-  const uuidKeys = await UuidKeys(name, primaryKey);
   return {
     name,
-    primaryKey,
+    primaryKey: info.primary_key ?? DEFAULT_PRIMARY_KEY,
     estimatedRows: (info.doc_count_estimates ?? []).reduce(
       (sum, count) => sum + count,
       0,
     ),
-    uuidKeys,
   };
+}
+
+export async function ListTable(name: string): Promise<ListedTable> {
+  const table = await TableStatistics(name);
+  return { ...table, uuidKeys: await UuidKeys(name, table.primaryKey) };
 }
 
 /**
@@ -120,7 +125,9 @@ export async function Writes(
   return { insert: allowed, update: allowed, delete: allowed };
 }
 
-export async function Summarize(table: ListedTable): Promise<RelationSummary> {
+export async function Summarize(
+  table: Omit<ListedTable, "uuidKeys">,
+): Promise<RelationSummary> {
   const finding = KeyOf({ ends: await Ends(table.name, table.primaryKey) });
   return {
     schema: ExternalDatabaseName(),

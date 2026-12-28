@@ -1,4 +1,4 @@
-import { expect } from "chai";
+import { assert, expect } from "chai";
 import { r } from "rethinkdb-ts";
 import {
   DescribeRelations,
@@ -12,13 +12,34 @@ import {
   SetMeasureTimeoutForTests,
   SetSampleThresholdForTests,
 } from "../implementations/catalog/measures";
+import { IsNumber } from "../implementations/database/utils";
 import { AdminConnection, CLIENT_DATABASE, WRITER_USER } from "./fixture";
 
 const UUID_KEYED_ROWS = 1000;
 const CATALOG_TIMEOUT_MS = 60_000;
+const MOST_ROWS_LISTED = 100;
 
 function Relation(name: string): string {
   return `${CLIENT_DATABASE}.${name}`;
+}
+
+/** How many documents of the 100,000-row `events` the server has read since it started. */
+async function EventsRead(): Promise<number> {
+  const connection = await AdminConnection();
+  try {
+    const total: unknown = await r
+      .db("rethinkdb")
+      .table("stats")
+      .filter({ db: CLIENT_DATABASE, table: "events" })
+      .getField("query_engine")
+      .getField("read_docs_total")
+      .sum()
+      .run(connection);
+    assert(IsNumber(total), "the server answered no count of documents read");
+    return total;
+  } finally {
+    await connection.close();
+  }
 }
 
 describe("the catalog of an external RethinkDB instance", function () {
@@ -80,6 +101,25 @@ describe("the catalog of an external RethinkDB instance", function () {
       await feed.close();
       await connection.close();
     }
+  });
+
+  it("lists a table from its first and last rows, not from a sample of its keys", async () => {
+    const start = await EventsRead();
+    const relations = await ListRelations();
+    const read = (await EventsRead()) - start;
+    expect(relations.map((relation) => relation.name)).to.include("events");
+    expect(read).to.be.within(1, MOST_ROWS_LISTED);
+  });
+
+  it("describes a default for a uuid key, not for every key nor for none", async () => {
+    const [customers, products] = await DescribeRelations([
+      Relation("customers"),
+      Relation("products"),
+    ]);
+    const id = customers.columns.find((column) => column.name === "id");
+    const sku = products.columns.find((column) => column.name === "sku");
+    expect(id?.hasDefault).to.equal(true);
+    expect(sku?.hasDefault).to.equal(false);
   });
 
   it("describes index columns: none for a function index, two for a compound one", async () => {
