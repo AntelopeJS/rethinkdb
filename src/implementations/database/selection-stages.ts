@@ -3,7 +3,12 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { DecodeFunction, DecodeValue } from "./expression";
-import { buildIndexPredicate, type IndexedRead, indexOptions } from "./indexes";
+import {
+  buildIndexPredicate,
+  HoldsNull,
+  type IndexedRead,
+  indexOptions,
+} from "./indexes";
 import { WithoutInstance } from "./instance-writes";
 import { FindIndex } from "./schema";
 import type { SelectionQuery } from "./selection";
@@ -124,7 +129,11 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           ],
         ],
       };
-      query.setTerm(SelectOnce(query, options?.index, read));
+      query.setTerm(
+        [low, high].some(HoldsNull)
+          ? query.selectByScan(options.index, read)
+          : SelectOnce(query, options?.index, read),
+      );
     },
   ],
   [

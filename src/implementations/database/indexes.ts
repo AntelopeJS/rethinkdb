@@ -9,6 +9,7 @@ import { Logger } from "../../utils/logger";
 import {
   allocateArgNumber,
   GetAllKeys,
+  IsList,
   IsListTerm,
   LookupKeys,
   ReadPath,
@@ -513,6 +514,17 @@ export function readKeys(keys: TermJson): IndexedRead {
       ),
     matches: (value) => [TermType.CONTAINS, [keys, value]],
   };
+}
+
+/** Whether `key` is null, or a list with a null in it: no index holds one, and the server refuses to read it there. */
+export function HoldsNull(key: TermJson): boolean {
+  if (!IsList(key)) {
+    return key === null;
+  }
+  const [type, elements] = key;
+  return (
+    type === TermType.MAKE_ARRAY && IsList(elements) && elements.includes(null)
+  );
 }
 
 /**
