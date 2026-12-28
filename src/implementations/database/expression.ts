@@ -246,7 +246,7 @@ const FUNC_STAGE_MAP = new Map<string, FuncStageHandler>([
     "obj_has",
     (expr, stage) => {
       const [fields] = StageNamed(stage, "obj_has").args;
-      return [TermType.HAS_FIELDS, [expr.value, ...fields]];
+      return [TermType.CONTAINS, [[TermType.KEYS, [expr.value]], ...fields]];
     },
   ],
   [
