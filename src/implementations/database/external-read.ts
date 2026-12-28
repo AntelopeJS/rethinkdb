@@ -1,5 +1,7 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
+import { IsValueProxy } from "@antelopejs/interface-database";
+import { IsQueryStage } from "@antelopejs/interface-database/common";
 
 import { DecodeFunction } from "./expression";
 import {
@@ -24,6 +26,25 @@ import {
 const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/;
 const ID_FIELD = "_id";
 const ARRAY_TYPE = "ARRAY";
+/** The stages the server answers for values of any type. */
+const SAFE_STAGES = new Set([
+  "default",
+  "eq",
+  "ne",
+  "cmp_gt",
+  "cmp_ge",
+  "cmp_lt",
+  "cmp_le",
+  "and",
+  "or",
+  "not",
+]);
+/**
+ * A text with every character a pattern gives a meaning to escaped, after an optional `(?i)`. The
+ * server refuses a longer one only past 58,000 characters.
+ */
+const LITERAL_PATTERN =
+  /^(\(\?i\))?([^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/-]){0,1000}$/u;
 
 /** A one-argument ReQL function whose body is built from its argument. */
 export function Func(body: (argument: TermJson) => TermJson): TermJson {
@@ -192,6 +213,70 @@ export function StoredRowPredicate(
       [TermType.FUNCALL, [predicate, fields]],
     ],
   ];
+}
+
+type Constant = string | number | boolean | Date | null | undefined;
+type Operand = QueryStage["args"][number];
+
+/** Whether `value` is a literal the server compares with a value of any type. */
+function isConstant(value: Operand): value is Constant {
+  return (
+    value === undefined ||
+    value === null ||
+    typeof value === "boolean" ||
+    IsText(value) ||
+    IsNumber(value) ||
+    (value instanceof Date && !Number.isNaN(value.getTime()))
+  );
+}
+
+/**
+ * Whether the server answers `value` for every stored row the argument `row` stands for: it is a
+ * constant, or a field whose declaration names a type, compared with such values, matched as a text
+ * with a literal pattern, and combined with `and`, `or` and `not`. Any other shape may fail on a row.
+ */
+function cannotFail(
+  table: ExternalTable,
+  value: Operand,
+  row: number,
+): boolean {
+  if (!IsValueProxy(value)) {
+    return isConstant(value);
+  }
+  const [source, read, ...rest] = value.build();
+  if (!IsQueryStage(source, "arg") || !IsQueryStage(read, "obj_index")) {
+    return false;
+  }
+  const [field, fallback] = read.args;
+  if (source.args[0] !== row || !IsText(field)) {
+    return false;
+  }
+  const kind = field === ID_FIELD ? "string" : table.fields[field]?.kind;
+  return (
+    kind !== undefined &&
+    kind !== "any" &&
+    isConstant(fallback) &&
+    rest.every((stage) =>
+      IsQueryStage(stage, "str_match")
+        ? kind === "string" &&
+          IsText(stage.args[0]) &&
+          LITERAL_PATTERN.test(stage.args[0])
+        : SAFE_STAGES.has(stage.stage) &&
+          stage.args.every((operand) => cannotFail(table, operand, row)),
+    )
+  );
+}
+
+/** The {@link StoredRowPredicate} of a filter that can fail on no row; undefined when it may. */
+export function SafeRowPredicate(
+  table: ExternalTable,
+  func: QueryStage<"func">,
+  context: DecodingContext,
+): TermJson | undefined {
+  const [[row], body] = func.args;
+  return cannotFail(table, body, row)
+    ? StoredRowPredicate(table, func, context)
+    : undefined;
 }
 
 /** A key's stored data, or whatever a text or a payload claims it to be. */

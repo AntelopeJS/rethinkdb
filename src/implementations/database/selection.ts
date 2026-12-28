@@ -216,7 +216,7 @@ export class SelectionQuery {
       );
       this.streamStages = ordered ? streamStages.slice(1) : streamStages;
       ({ term: this.term, stages: streamStages } = this.external.rows(
-        ordered ?? this.term,
+        ordered ?? [this.term],
         this.singleElement,
         this.streamStages,
         this.context,

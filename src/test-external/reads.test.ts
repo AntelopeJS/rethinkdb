@@ -271,6 +271,27 @@ describe("filtering an external RethinkDB table", () => {
     }
   });
 
+  it("filters an index order inside its union, normalizing once above it, and leaves an unfiltered one as it was", () => {
+    const { COUNT, DB, FILTER, LIMIT, MAP, ORDER_BY, TABLE, UNION } = TermType;
+    const table = [TABLE, [[DB, [CLIENT_DATABASE]], "customers"]];
+    const ordered = [ORDER_BY, [table], { index: "segment" }];
+    const byKey = [ORDER_BY, [table], { index: "id" }];
+    const customers = Table("customers").orderBy("segment");
+    const named = customers
+      .filter((row) => row.key("segment").default("retail").ne("partner"))
+      .filter((row) => row.key("name").match(String.raw`(?i)customer 1\.`));
+    const unfilteredUnion = [UNION, [ordered, [FILTER, [byKey]]]];
+    const filteredUnion = [UNION, [[FILTER, [[FILTER, [ordered]]]]]];
+    for (const [query, opening] of [
+      [customers.slice(0, 10), [LIMIT, [[MAP, [unfilteredUnion]]]]],
+      [named.slice(0, 10), [LIMIT, [[MAP, [filteredUnion]]]]],
+      [named.count(), [COUNT, [filteredUnion]]],
+    ] as const) {
+      const start = JSON.stringify(opening).replace(/\]+$/, "");
+      expect(BuiltTerm(query).slice(0, start.length)).to.equal(start);
+    }
+  });
+
   it("reads a field once per row when a nested function uses it, not once per element", () => {
     const repeated = Table("customers").filter((row) => {
       const tags = row.key("tags").cast<string[]>();
