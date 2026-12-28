@@ -3,20 +3,14 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { Func } from "./external-read";
 import {
+  buildIndexedOrderBy,
   type DeclaredIndex,
   requiredPath,
   warnUnindexedCrossInstance,
 } from "./indexes";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetIndex } from "./schema";
-import {
-  type DecodingContext,
-  IsListTerm,
-  IsTableTerm,
-  type QueryStage,
-  ReadPath,
-  StageNamed,
-} from "./utils";
+import { IsListTerm, IsTableTerm, type QueryStage, ReadPath } from "./utils";
 
 /** The table an `orderBy` sorts, and what its rows are for: a write, or a change feed. */
 interface OrderedTable {
@@ -75,8 +69,7 @@ function orderByIndex(
   { indexName, definition }: DeclaredIndex,
   isDescending: boolean,
 ): TermJson {
-  const index = isDescending ? [TermType.DESC, [indexName]] : indexName;
-  const indexed: TermJson = [TermType.ORDER_BY, [table], { index }];
+  const indexed = buildIndexedOrderBy(table, indexName, isDescending);
   const others = unindexedRows(table, definition.fields ?? [indexName]);
   const inOrder = { interleave: false };
   if (isDescending) {
@@ -114,17 +107,18 @@ function sort(
 }
 
 /**
+ * Sorts `prev`. A sort in memory takes `rows` instead: `prev` without the rows a later filter drops.
  * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
  * one holds a document once per element. A write needs the table's own rows, which the server does
  * not find in a union, so it sorts them. A change feed follows the index alone.
  */
 export function handleOrderBy(
   prev: TermJson,
-  stage: QueryStage,
-  _context: DecodingContext,
+  rows: TermJson,
+  stage: QueryStage<"orderBy">,
   { schemaId, tableName, isWritten, isFeed }: OrderedTable,
 ): TermJson {
-  const { options } = StageNamed(stage, "orderBy");
+  const { options } = stage;
   const indexName = options.index;
   const isDescending = options.direction === "desc";
 
@@ -134,15 +128,14 @@ export function handleOrderBy(
     if (!definition.crossInstance) {
       warnUnindexedCrossInstance(declared);
     } else if (isFeed) {
-      const index = isDescending ? [TermType.DESC, [indexName]] : indexName;
-      return [TermType.ORDER_BY, [prev], { index }];
+      return buildIndexedOrderBy(prev, indexName, isDescending);
     } else if (!isWritten) {
       return orderByIndex(prev, declared, isDescending);
     }
   }
   const { fields } = GetIndex(schemaId, tableName, indexName);
   return sort(
-    isWritten ? prev : InKeyOrder(prev),
+    isWritten ? prev : InKeyOrder(rows),
     fields ?? [indexName],
     isDescending,
   );

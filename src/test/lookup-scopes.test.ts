@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { CROSS_INSTANCE } from "@antelopejs/interface-database";
+import { CROSS_INSTANCE, type Stream } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { IsObject } from "../implementations/database/utils";
@@ -15,6 +15,7 @@ interface Product {
   meta: { code: string };
   byName?: never;
   byCode?: never;
+  "meta.code"?: never;
   pair?: never;
   labels?: never;
   either?: never;
@@ -48,6 +49,7 @@ const FIELDS = {
 const schema = new Schema<{
   scanned: Product;
   indexed: Product;
+  shadowed: Product;
   bundles: Bundle;
 }>(SCHEMA_ID, {
   scanned: { fields: FIELDS, indexes: INDEXES },
@@ -60,6 +62,7 @@ const schema = new Schema<{
       ]),
     ),
   },
+  shadowed: { fields: FIELDS, indexes: { _id: { fields: ["name"] } } },
   bundles: { fields: { key: "string" }, indexes: {} },
 });
 
@@ -182,6 +185,7 @@ function BundleId(otherKey: string, key: Key | undefined): string {
 
 const SCOPES = { scoped: INSTANCE, cross: CROSS_INSTANCE } as const;
 const TABLES = ["scanned", "indexed"] as const;
+const PLUCKED_TABLES = [...TABLES, "shadowed"] as const;
 
 async function LookedUpIds(
   scope: keyof typeof SCOPES,
@@ -203,11 +207,26 @@ async function LookedUpIds(
   });
 }
 
+async function PluckedUp(
+  source: Stream<Product>,
+  otherKey: Case[0],
+  bundleId: string,
+) {
+  const bundle = await schema
+    .instance(INSTANCE)
+    .table("bundles")
+    .get(bundleId)
+    .lookup(source.pluck(otherKey, "name"), "key", otherKey)
+    .run();
+  assert.ok(bundle);
+  return bundle.key;
+}
+
 describe("lookup of the same rows in one instance and across instances", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
     const db = schema.instance(INSTANCE);
-    for (const table of TABLES) {
+    for (const table of PLUCKED_TABLES) {
       await db.table(table).insert(PRODUCTS).run();
     }
     await db
@@ -244,6 +263,25 @@ describe("lookup of the same rows in one instance and across instances", () => {
           }
         });
       }
+    }
+  }
+
+  for (const scope of ["scoped", "cross"] as const) {
+    for (const table of PLUCKED_TABLES) {
+      it(`matches the field otherKey after a pluck, not the entries of the index of that name, ${scope}, on the ${table} table`, async () => {
+        const products = schema.instance(SCOPES[scope]).table(table);
+        const scanned = products.filter((product) =>
+          product.key("name").ne(""),
+        );
+        for (const [otherKey, key] of [...CASES.values()].flat()) {
+          const bundleId = BundleId(otherKey, key);
+          assert.deepEqual(
+            await PluckedUp(products, otherKey, bundleId),
+            await PluckedUp(scanned, otherKey, bundleId),
+            bundleId,
+          );
+        }
+      });
     }
   }
 });

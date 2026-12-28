@@ -8,7 +8,10 @@ import {
   type DeclaredIndex,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
+import { SortInstance } from "./instance-sort";
 import { handleOrderBy } from "./order-by";
+import { PluckedLookup } from "./plucked-lookup";
+import { FiltersBeforeSort } from "./sort-filters";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -23,20 +26,16 @@ export type StreamTable = Pick<DeclaredIndex, "schemaId" | "tableName"> & {
   isWritten: boolean;
 };
 
-/** The table a stage reads, and whether a change feed follows the stages of its query. */
-interface StageTable extends StreamTable {
-  isFeed: boolean;
-}
-
 type StreamStageHandler = (
   prev: TermJson,
   stage: QueryStage,
   context: DecodingContext,
-  table: StageTable,
+  table: StreamTable,
   singleElement: boolean,
 ) => TermJson;
 
 const STREAM_STAGE_MAP = new Map<string, StreamStageHandler>([
+  ["arg", (prev) => prev],
   ["changes", handleChanges],
   ["key", handleKey],
   ["default", handleDefault],
@@ -48,7 +47,6 @@ const STREAM_STAGE_MAP = new Map<string, StreamStageHandler>([
   ["join", handleJoin],
   ["lookup", handleLookup],
   ["group", handleGroup],
-  ["orderBy", handleOrderBy],
   ["slice", handleSlice],
   ["nth", handleNth],
   ["count", handleCount],
@@ -68,12 +66,15 @@ export function applyStreamStages(
   table: StreamTable,
   initialSingleElement = false,
 ) {
-  let term = prev;
+  const start = table.isWritten
+    ? { term: prev, stages }
+    : SortInstance(prev, stages, table);
+  let term = start.term;
   let isChangeStream = false;
   let singleElement = initialSingleElement;
   const isFeed = stages.some(({ stage }) => stage === "changes");
 
-  for (const stage of stages) {
+  for (const stage of start.stages) {
     if (stage.stage === "changes") {
       isChangeStream = true;
     }
@@ -84,11 +85,23 @@ export function applyStreamStages(
       term = handleMapSingle(term, stage, context);
       continue;
     }
+    if (stage.stage === "orderBy") {
+      const filters =
+        table.isWritten || context.isUnionSide
+          ? []
+          : FiltersBeforeSort(stages, stage);
+      const rows = filters.reduce(
+        (read, filter) => handleFilter(read, filter, context),
+        term,
+      );
+      term = handleOrderBy(term, rows, stage, { ...table, isFeed });
+      continue;
+    }
     const handler = STREAM_STAGE_MAP.get(stage.stage);
     if (!handler) {
       throw new Error(`Unimplemented stream stage: ${stage.stage}`);
     }
-    term = handler(term, stage, context, { ...table, isFeed }, singleElement);
+    term = handler(term, stage, context, table, singleElement);
   }
 
   return { term, isChangeStream, singleElement };
@@ -208,7 +221,7 @@ function handleUnion(
   context: DecodingContext,
 ): TermJson {
   const rightStages = buildRightStages(StageNamed(stage, "union"));
-  const rightTerm = context.subQuery(rightStages).buildTerm();
+  const rightTerm = context.unionSide(rightStages).buildTerm();
   return [TermType.UNION, [prev, rightTerm]];
 }
 
@@ -275,6 +288,7 @@ function handleLookup(
   const lookupResult =
     rightQuery.externalLookup(otherKey, localField) ??
     rightQuery.indexedLookup(otherKey, localField) ??
+    PluckedLookup(rightStages, otherKey, localField, context) ??
     buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
   const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
 
@@ -344,13 +358,8 @@ function handleGroup(
   const oldArgs0 = context.args[argNumbers[0]];
   const oldArgs1 = context.args[argNumbers[1]];
 
-  context.args[argNumbers[0]] = (subQuery: QueryStage[]) => {
-    if (subQuery.length <= 1) {
-      return reductionAccess;
-    }
-    return applyStreamStages(reductionAccess, subQuery.slice(1), context, table)
-      .term;
-  };
+  context.args[argNumbers[0]] = (subQuery: QueryStage[]) =>
+    applyStreamStages(reductionAccess, subQuery, context, table).term;
   context.args[argNumbers[1]] = () => groupAccess;
 
   const body = DecodeOperand(func.args[1], context);
