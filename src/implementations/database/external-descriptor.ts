@@ -180,23 +180,28 @@ export function KeyOf(facts: Pick<TableFacts, "ends">): KeyFinding {
       };
 }
 
+/** A warning per declared index the table has no index for: over the same fields, and `multi` when it is. */
 function UnservedIndexWarnings(
   declared: DeclaredTable,
   facts: TableFacts,
 ): string[] {
-  return Object.entries(declared.table.indexes ?? {})
-    .map(([indexId, index]) => ({ indexId, wanted: index.fields ?? [indexId] }))
-    .filter(
-      ({ wanted }) =>
-        !(wanted.length === 1 && wanted[0] === facts.primaryKey) &&
-        !facts.indexes.some(
-          (served) => served.fields.join(",") === wanted.join(","),
-        ),
-    )
-    .map(
-      ({ indexId, wanted }) =>
-        `Index '${indexId}' on '${PathOf(declared)}' is declared, but table ${facts.name} has no index over (${wanted.join(", ")}): queries by it stay correct, and may be slow`,
-    );
+  return Object.entries(declared.table.indexes ?? {}).flatMap(
+    ([indexId, index]) => {
+      const wanted = index.fields ?? [indexId];
+      const multi = index.multi ?? false;
+      const twins = facts.indexes.filter(
+        ({ fields }) => fields.join(",") === wanted.join(","),
+      );
+      const isPrimary = wanted.length === 1 && wanted[0] === facts.primaryKey;
+      if (isPrimary || twins.some((twin) => twin.multi === multi)) {
+        return [];
+      }
+      const option = multi ? " with multi: true" : " without multi: true";
+      return [
+        `Index '${indexId}' on '${PathOf(declared)}' is declared, but table ${facts.name} has no index over (${wanted.join(", ")})${twins.length > 0 ? option : ""}: queries by it stay correct, and may be slow`,
+      ];
+    },
+  );
 }
 
 /**

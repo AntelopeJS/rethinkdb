@@ -111,10 +111,14 @@ const UUID_TEXT_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SINGLE_FIELD = /return \w+\.getField\("([^"]+)"\); \}/;
 const COMPOUND_FIELDS =
-  /return r\.expr\(\[(r\.row\("[^"]+"\)(?:, r\.row\("[^"]+"\))*)\]\); \}/;
+  /return r\.expr\(\[(r\.row\("[^"]+"\)(?:,\s+r\.row\("[^"]+"\))+)\]\); \}/;
 const ROW_FIELD = /r\.row\("([^"]+)"\)/g;
 
-/** The fields an index definition reads: one `getField`, or an array of `r.row` fields; none for any other function. */
+/**
+ * The fields an index definition reads: one `getField`, or a list of several `r.row` fields, which
+ * the server breaks into lines when it is long; none for any other function. An index over a list
+ * of one field holds lists, not the field's values, so it serves no declared index.
+ */
 function IndexFields(query: string): string[] {
   const single = SINGLE_FIELD.exec(query);
   if (single) {
