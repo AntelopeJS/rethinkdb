@@ -2,12 +2,16 @@ import assert from "node:assert";
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { IsQuery, IsValueProxy } from "@antelopejs/interface-database";
-import type { Value } from "@antelopejs/interface-database/common";
+import {
+  IsQueryStage,
+  type Value,
+} from "@antelopejs/interface-database/common";
 
 import {
   allocateArgNumber,
   type DecodingContext,
   IsObject,
+  IsText,
   type QueryStage,
   StageNamed,
 } from "./utils";
@@ -292,6 +296,25 @@ type FuncStageHandler = (
   expr: ExpressionBuilder,
   stage: QueryStage,
 ) => TermJson;
+
+/**
+ * A text with every character a pattern gives a meaning to escaped, after an optional `(?i)`. The
+ * server refuses a longer one only past 58,000 characters.
+ */
+const LITERAL_PATTERN =
+  /^(\(\?i\))?([^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/-]){0,1000}$/u;
+
+/**
+ * Whether `stage` searches for a literal text, which the server answers for a value of any type:
+ * the `str_match` handler answers false for a value that is no text, and the pattern is valid.
+ */
+export function IsLiteralMatch(stage: QueryStage | undefined): boolean {
+  return (
+    IsQueryStage(stage, "str_match") &&
+    IsText(stage.args[0]) &&
+    LITERAL_PATTERN.test(stage.args[0])
+  );
+}
 
 const FUNC_STAGE_MAP = new Map<string, FuncStageHandler>([
   [

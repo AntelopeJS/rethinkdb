@@ -16,6 +16,7 @@ interface Task {
   rank: number;
   state: string;
   title: string | number;
+  label?: string | number | null | string[] | Buffer;
   note?: string | null;
 }
 
@@ -28,6 +29,7 @@ const TASKS = "tasks";
 const TASK_COUNT = 200;
 const TASK_RANKS = 5;
 const STATES = ["open", "closed", "late"];
+const LABELS = ["Ada", "bob", 5, null, ["Ada"], Buffer.from("Ada")];
 const TASK_PAGE_SIZE = 7;
 /** Multiplies a position into an `_id` order unlike the order of insertion. */
 const TASK_SHUFFLE = 7;
@@ -42,7 +44,7 @@ const LAST_TASK: Task = {
 
 const taskSchema = new Schema<{ [TASKS]: Task }>(TASKS_SCHEMA_ID, {
   [TASKS]: {
-    fields: { rank: "number", state: "string", title: "string" },
+    fields: { rank: "number", state: "string", title: "string", label: "any" },
     indexes: { title: {}, note: { crossInstance: true } },
   },
 });
@@ -65,13 +67,13 @@ function ranked() {
   return tasks().orderBy("rank");
 }
 
-/** Whether the rows the sort by rank reads, and the rows it answers, go through a filter by state. */
-function filtersAroundSort(query: Selectable): boolean[] {
+/** Whether the rows the sort by rank reads, and the rows it answers, go through a filter that names `text`. */
+function filtersAroundSort(query: Selectable, text = "open"): boolean[] {
   const context = SelectionQuery.newContext();
   const term = SelectionQuery.buildTermJson(query.build(), context);
   return JSON.stringify(term)
     .split(JSON.stringify([TermType.ASC, ["rank"]]))
-    .map((side) => side.includes('"open"'));
+    .map((side) => side.includes(JSON.stringify(text)));
 }
 
 /** Updates the first page of the ranked tasks `predicate` keeps, and answers the ids of the updated tasks. */
@@ -98,6 +100,7 @@ async function seedTasks() {
         rank: position % TASK_RANKS,
         state: STATES[position % STATES.length],
         title: "title",
+        label: LABELS[position % LABELS.length],
       })),
       LAST_TASK,
     ])
@@ -216,6 +219,11 @@ describe("A sort that filters follow", () => {
       "a comparison of two fields": ranked().filter((task) =>
         isOpen(task).and(task.key("title").eq(task.key("state"))),
       ),
+      "a search for the text of another field": ranked().filter((task) =>
+        isOpen(task).and(
+          task.key("state").match(task.key("title").cast<string>()),
+        ),
+      ),
       "a filter after a page": ranked().slice(0, 9).filter(isOpen),
       "mapped rows": renamed.orderBy("rank").filter(isOpen),
       "the rows of a group": tasks().group("state", (rows) =>
@@ -277,5 +285,62 @@ describe("A sort that filters follow", () => {
     const ids = await writeToPage(isOpen);
     assert.equal(ids.length, TASK_PAGE_SIZE);
     assert.deepEqual(ids, await writeToPage(isOpenAfterSort));
+  });
+});
+
+describe("A sort that a text search follows", () => {
+  before(seedTasks);
+  after(async () => {
+    await tasks().delete().run();
+  });
+
+  it("runs after the search for a literal text, unlike a sort that only comparisons run before", () => {
+    const text = "(?i)a";
+    const searches = {
+      "a search": (task) => task.key("state").match(text),
+      "a negated search": (task) => task.key("state").match(text).not(),
+      "a search of three fields": (task) =>
+        task
+          .key("state")
+          .match(text)
+          .or(task.key("title").cast<string>().match(text))
+          .or(task.key("note").default("").match(text)),
+    } satisfies Record<string, Predicate>;
+    for (const [name, search] of Object.entries(searches)) {
+      const query = ranked().filter(search);
+      assert.deepEqual(filtersAroundSort(query, text), [true, true], name);
+    }
+  });
+
+  it("runs before the search for any other pattern, unlike a sort that every pattern runs before", () => {
+    for (const pattern of ["a.b", "(", String.raw`\d`, "x".repeat(1001)]) {
+      const query = ranked().filter((task) => task.key("state").match(pattern));
+      assert.deepEqual(filtersAroundSort(query, pattern), [false, true]);
+    }
+  });
+
+  it("answers a page that ends before the row whose number downcase refuses, unlike a sort that every chain ending in a match runs before", async () => {
+    const titled = ranked().filter((task) =>
+      task.key("title").cast<string>().downcase().match("title"),
+    );
+    await assert.rejects(titled.run(), /Expected type STRING/);
+    const page = await titled.slice(0, TASK_PAGE_SIZE).run();
+    assert.equal(page.length, TASK_PAGE_SIZE);
+  });
+
+  it("answers the rows whose text matches among numbers, null, lists, binary values and a row without the field, unlike a match without its type guard", async () => {
+    const sorted = await ranked().run();
+    const isLabelled = (task: ValueProxy<Task>) =>
+      task.key("label").cast<string>().match("(?i)a");
+    assert.deepEqual(
+      await ranked().filter(isLabelled).run(),
+      sorted.filter(({ label }) => label === "Ada"),
+    );
+    assert.deepEqual(
+      await ranked()
+        .filter((task) => isLabelled(task).not())
+        .run(),
+      sorted.filter(({ label }) => label !== undefined && label !== "Ada"),
+    );
   });
 });

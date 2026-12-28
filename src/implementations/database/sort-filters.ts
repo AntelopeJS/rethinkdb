@@ -4,6 +4,7 @@ import {
 } from "@antelopejs/interface-database/common";
 import { IsValueProxy } from "@antelopejs/interface-database";
 
+import { IsLiteralMatch } from "./expression";
 import { IsNumber, IsText, type QueryStage } from "./utils";
 
 type Constant = string | number | boolean | Date | null | undefined;
@@ -33,8 +34,8 @@ function isConstant(value: unknown): value is Constant {
 
 /**
  * Whether the server answers `condition` for every document the argument `row` stands for: it only
- * compares `row.key(name)`, or a constant default, with a constant, and combines such comparisons
- * with `and`, `or` and `not`. Any other shape may fail on a document.
+ * compares `row.key(name)`, or a constant default, with a constant, or searches it for a literal
+ * text, and combines such tests with `and`, `or` and `not`. Any other shape may fail on a document.
  */
 function cannotFail(condition: QueryValue, row: number): boolean {
   if (!IsValueProxy(condition)) {
@@ -50,8 +51,9 @@ function cannotFail(condition: QueryValue, row: number): boolean {
     IsQueryStage(field, "obj_index") &&
     IsText(field.args[0]) &&
     isConstant(field.args[1]) &&
-    COMPARISONS.has(comparison?.stage) &&
-    comparison.args.every(isConstant) &&
+    (IsLiteralMatch(comparison) ||
+      (COMPARISONS.has(comparison?.stage) &&
+        comparison.args.every(isConstant))) &&
     logic.every(
       (stage) =>
         IsQueryStage(stage, "not") ||

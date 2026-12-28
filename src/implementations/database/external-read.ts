@@ -3,7 +3,7 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { IsValueProxy } from "@antelopejs/interface-database";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 
-import { DecodeFunction } from "./expression";
+import { DecodeFunction, IsLiteralMatch } from "./expression";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -40,12 +40,6 @@ const SAFE_STAGES = new Set([
   "or",
   "not",
 ]);
-/**
- * A text with every character a pattern gives a meaning to escaped, after an optional `(?i)`. The
- * server refuses a longer one only past 58,000 characters.
- */
-const LITERAL_PATTERN =
-  /^(\(\?i\))?([^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/-]){0,1000}$/u;
 
 /** A one-argument ReQL function whose body is built from its argument. */
 export function Func(body: (argument: TermJson) => TermJson): TermJson {
@@ -258,10 +252,8 @@ function cannotFail(
     kind !== "any" &&
     isConstant(fallback) &&
     rest.every((stage) =>
-      IsQueryStage(stage, "str_match")
-        ? kind === "string" &&
-          IsText(stage.args[0]) &&
-          LITERAL_PATTERN.test(stage.args[0])
+      IsLiteralMatch(stage)
+        ? kind === "string"
         : SAFE_STAGES.has(stage.stage) &&
           stage.args.every((operand) => cannotFail(table, operand, row)),
     )
