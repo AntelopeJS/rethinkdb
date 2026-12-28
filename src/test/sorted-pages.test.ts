@@ -1,12 +1,16 @@
 import { mock } from "node:test";
 import assert from "node:assert/strict";
+import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import {
   CROSS_INSTANCE,
   Schema,
   type Stream,
+  type ValueProxy,
 } from "@antelopejs/interface-database";
 
 import { Logger } from "../utils/logger";
+import { SelectionQuery } from "../implementations/database/selection";
+import type { QueryStage } from "../implementations/database/utils";
 
 interface Ticket {
   _id: string;
@@ -252,5 +256,194 @@ describe("Pages of rows that share the sorted value", function () {
       .update({ note: "seen" })
       .run();
     assert.equal(updated, PAGE_SIZE);
+  });
+});
+
+interface Task {
+  _id: string;
+  rank: number;
+  state: string;
+  title: string | number;
+  note?: string;
+}
+
+interface Selectable {
+  build(): QueryStage[];
+}
+
+const TASKS_SCHEMA_ID = "test-filtered-sorts";
+const TASKS = "tasks";
+const TASK_COUNT = 200;
+const TASK_RANKS = 5;
+const STATES = ["open", "closed", "late"];
+const TASK_PAGE_SIZE = 7;
+/** Multiplies a position into an `_id` order unlike the order of insertion. */
+const TASK_SHUFFLE = 7;
+/** Sorts last, and holds a title no text function reads. */
+const LAST_TASK: Task = {
+  _id: "last",
+  rank: TASK_RANKS,
+  state: "open",
+  title: 5,
+};
+
+const taskSchema = new Schema<{ [TASKS]: Task }>(TASKS_SCHEMA_ID, {
+  [TASKS]: {
+    fields: { rank: "number", state: "string", title: "string" },
+    indexes: {},
+  },
+});
+
+type Predicate = typeof isOpen;
+
+const isOpen = (task: ValueProxy<Task>) => task.key("state").eq("open");
+/** Keeps the rows `isOpen` does, in a shape that only runs after the sort. */
+const isOpenAfterSort = (task: ValueProxy<Task>) => isOpen(task).eq(true);
+
+function tasks() {
+  return taskSchema.instance().table(TASKS);
+}
+
+function ranked() {
+  return tasks().orderBy("rank");
+}
+
+/** Whether the rows the sort by rank reads, and the rows it answers, go through a filter by state. */
+function filtersAroundSort(query: Selectable): boolean[] {
+  const context = SelectionQuery.newContext();
+  const term = SelectionQuery.buildTermJson(query.build(), context);
+  return JSON.stringify(term)
+    .split(JSON.stringify([TermType.ASC, ["rank"]]))
+    .map((side) => side.includes('"open"'));
+}
+
+/** Updates the first page of the ranked tasks `predicate` keeps, and answers the ids of the updated tasks. */
+async function writeToPage(predicate: Predicate): Promise<string[]> {
+  await tasks().update({ note: "" }).run();
+  await ranked()
+    .filter(predicate)
+    .slice(0, TASK_PAGE_SIZE)
+    .update({ note: "seen" })
+    .run();
+  return tasks()
+    .filter((task) => task.key("note").eq("seen"))
+    .orderBy("_id")
+    .key("_id")
+    .run();
+}
+
+describe("A sort that filters follow", () => {
+  before(async () => {
+    await tasks().delete().run();
+    await tasks()
+      .insert([
+        ...Array.from({ length: TASK_COUNT }, (_, position) => ({
+          _id: String((position * TASK_SHUFFLE) % TASK_COUNT).padStart(3, "0"),
+          rank: position % TASK_RANKS,
+          state: STATES[position % STATES.length],
+          title: "title",
+        })),
+        LAST_TASK,
+      ])
+      .run();
+  });
+  after(async () => {
+    await tasks().delete().run();
+  });
+
+  it("reads only the rows they keep, and filters its answer again: neither every row nor a bare sort", () => {
+    const safe = {
+      "a comparison": ranked().filter(isOpen),
+      "a default": ranked().filter((task) =>
+        task.key("state").default("open").ne("closed"),
+      ),
+      "a combination": ranked().filter((task) =>
+        task.key("rank").gt(1).not().or(isOpen(task)),
+      ),
+      "a filter another may fail after": ranked()
+        .filter(isOpen)
+        .filter((task) => task.key("rank").add(1).gt(1)),
+      "a sort of a page": tasks()
+        .orderBy("state")
+        .slice(0, 9)
+        .orderBy("rank")
+        .filter(isOpen),
+    } satisfies Record<string, Selectable>;
+    for (const [name, query] of Object.entries(safe)) {
+      assert.deepEqual(filtersAroundSort(query), [true, true], name);
+    }
+  });
+
+  it("reads every row where that could change the answer, unlike a sort that always filters first", () => {
+    const renamed = tasks().map((task) => task.merge({ state: "late" }));
+    const unsafe = {
+      "a predicate of another shape": ranked().filter(isOpenAfterSort),
+      "a filter after one that may fail": ranked()
+        .filter((task) => task.key("rank").add(1).gt(1))
+        .filter(isOpen),
+      "a comparison of two fields": ranked().filter((task) =>
+        isOpen(task).and(task.key("title").eq(task.key("state"))),
+      ),
+      "a filter after a page": ranked().slice(0, 9).filter(isOpen),
+      "mapped rows": renamed.orderBy("rank").filter(isOpen),
+      "the rows of a group": tasks().group("state", (rows) =>
+        rows.orderBy("rank").filter(isOpen).count(),
+      ),
+      "the left side of a union": ranked()
+        .filter(isOpen)
+        .union(tasks().orderBy("state")),
+      "the right side of a union": tasks()
+        .orderBy("state")
+        .union(ranked().filter(isOpen)),
+      "a write": ranked().filter(isOpen).slice(0, 9).update({ note: "seen" }),
+    } satisfies Record<string, Selectable>;
+    for (const [name, query] of Object.entries(unsafe)) {
+      assert.deepEqual(filtersAroundSort(query), [false, true], name);
+    }
+  });
+
+  it("answers a page that ends before the row a predicate fails on, unlike a sort that copies every predicate", async () => {
+    const titled = ranked().filter((task) =>
+      task.key("title").cast<string>().downcase().eq("title"),
+    );
+    await assert.rejects(titled.run(), /Expected type STRING/);
+    const page = await titled.slice(0, TASK_PAGE_SIZE).run();
+    assert.equal(page.length, TASK_PAGE_SIZE);
+  });
+
+  it("keeps the rows of a page of a union, unlike a side sorted from fewer rows", async () => {
+    const isTop = (task: ValueProxy<Task>) =>
+      isOpen(task).and(task.key("rank").ge(TASK_RANKS - 1));
+    const isTopAfterSort = (task: ValueProxy<Task>) => isTop(task).eq(true);
+    const other = tasks().orderBy("state");
+    const unions = {
+      left: (predicate: Predicate) => ranked().filter(predicate).union(other),
+      right: (predicate: Predicate) => other.union(ranked().filter(predicate)),
+      both: (predicate: Predicate) =>
+        ranked().filter(predicate).union(other.filter(predicate)),
+    };
+    for (const [side, union] of Object.entries(unions)) {
+      assert.deepEqual(
+        await union(isTop).slice(0, TASK_PAGE_SIZE).run(),
+        await union(isTopAfterSort).slice(0, TASK_PAGE_SIZE).run(),
+        side,
+      );
+    }
+  });
+
+  for (const direction of ["asc", "desc"] as const) {
+    it(`keeps tied rows in the order of the unfiltered sort, ${direction}, unlike a sort of rows in the order the server stores them`, async () => {
+      const sorted = await tasks().orderBy("rank", direction).run();
+      assert.deepEqual(
+        await tasks().orderBy("rank", direction).filter(isOpen).run(),
+        sorted.filter((task) => task.state === "open"),
+      );
+    });
+  }
+
+  it("writes to the rows it did, unlike a write whose filters run before the sort", async () => {
+    const ids = await writeToPage(isOpen);
+    assert.equal(ids.length, TASK_PAGE_SIZE);
+    assert.deepEqual(ids, await writeToPage(isOpenAfterSort));
   });
 });
