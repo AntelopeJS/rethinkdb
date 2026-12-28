@@ -5,6 +5,8 @@ import type { WriteDocument } from "@antelopejs/interface-database/common";
 
 import { executeTermJson } from "../../connection";
 import { IsWriteResult, validateWriteResult } from "../../write-result";
+import { ShallowMerge } from "./expression";
+import { Func } from "./external-read";
 import {
   allocateArgNumber,
   IsList,
@@ -25,7 +27,7 @@ export function ConflictWithin(
   const old: TermJson = [TermType.VAR, [oldId]];
   const incoming: TermJson = [TermType.VAR, [newId]];
   const written = new Map<string, TermJson>([
-    ["update", [TermType.MERGE, [old, incoming]]],
+    ["update", ShallowMerge(old, incoming)],
     ["replace", incoming],
   ]).get(mode);
   if (written === undefined) {
@@ -122,6 +124,38 @@ export async function InsertComputed(
   const [written, stringKeys] = IsList(answer) ? answer : [];
   validateWriteResult(insert, IsWriteResult(written) ? written : undefined);
   return IsTextList(stringKeys) ? stringKeys : [];
+}
+
+/**
+ * Updates `rows` by `changes`, a document or a function of the row, and answers how many changed.
+ * ReQL's own `update` merges a nested object into the stored one, where the contract has each named
+ * field replaced whole. Null changes leave the row as it is. The server refuses a query inside the
+ * function of a `replace`, so it evaluates a document first.
+ */
+export async function UpdateRows(
+  rows: TermJson,
+  changes: TermJson,
+): Promise<number> {
+  const replaceBy = (changesOf: (row: TermJson) => TermJson): TermJson => {
+    const updated = Func((row) => {
+      const apply = Func((given) => [
+        TermType.BRANCH,
+        [[TermType.EQ, [given, null]], row, ShallowMerge(row, given)],
+      ]);
+      const applied: TermJson = [TermType.FUNCALL, [apply, changesOf(row)]];
+      return [TermType.BRANCH, [[TermType.EQ, [row, null]], null, applied]];
+    });
+    return [TermType.REPLACE, [rows, updated]];
+  };
+  const isFunction = IsList(changes) && changes[0] === TermType.FUNC;
+  const result: unknown = await executeTermJson(
+    isFunction
+      ? replaceBy((row) => [TermType.FUNCALL, [changes, row]])
+      : [TermType.FUNCALL, [Func((given) => replaceBy(() => given)), changes]],
+  );
+  const written = IsWriteResult(result) ? result : undefined;
+  validateWriteResult([TermType.REPLACE], written);
+  return written?.replaced ?? 0;
 }
 
 /** The `changes` of an update less the instance they name, so that each row stays in its own. */

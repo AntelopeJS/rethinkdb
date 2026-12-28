@@ -4,6 +4,7 @@
 
 ### ⚠️ Upgrade notes
 
+- `update()`, and an insert with `conflict: "update"`, replace a nested object. Before, they merged it into the stored one: `update({ size: { height: 2 } })` on `{ size: { width: 1 } }` stored both fields, and now stores only `height`. To keep the other fields, name them: `update((box) => ({ size: box.key("size").merge({ height: 2 }) }))`.
 - `cursor()` and `for await` on an insert, an update, a replace or a delete now reject. Before, they dropped the write without an error. Run a write with `run()`.
 - `changes().run()` now rejects, and so does `RunQuery` of `@antelopejs/interface-rethinkdb` on a change feed. Before, both answered the first batch and left the feed open on the server. Iterate `changes()` instead.
 - `destroyInstance(null)` from JavaScript now rejects. Before, it deleted every row of the default instance.

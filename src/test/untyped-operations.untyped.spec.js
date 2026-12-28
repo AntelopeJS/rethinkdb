@@ -61,6 +61,15 @@ describe("a stage a caller writes by hand, past the contract", () => {
     assert.equal(row.name, null);
   });
 
+  it("update writes a field that another query answers", async () => {
+    await Rows().insert({ _id: "bob", name: "bob", age: 1 }).run();
+    const age = Rows().get("ada").key("age");
+    await Rows().get("bob").update({ age }).run();
+    const ages = Rows().map((row) => row.key("age"));
+    assert.deepEqual(await ages.run(), [36, 36]);
+    await Rows().get("bob").delete().run();
+  });
+
   it("lookup reads a plucked table the schema does not declare", async () => {
     const registry = schema.instance(CROSS_INSTANCE).table("__instances__");
     const [row] = await Rows()
