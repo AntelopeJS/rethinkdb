@@ -271,7 +271,7 @@ describe("filtering an external RethinkDB table", () => {
     }
   });
 
-  it("filters an index order inside its union, normalizing once above it, and leaves an unfiltered one as it was", () => {
+  it("filters an index order inside its union, normalizing once above it, leaves an unfiltered one as it was, and counts without it", () => {
     const { COUNT, DB, FILTER, LIMIT, MAP, ORDER_BY, TABLE, UNION } = TermType;
     const table = [TABLE, [[DB, [CLIENT_DATABASE]], "customers"]];
     const ordered = [ORDER_BY, [table], { index: "segment" }];
@@ -285,7 +285,7 @@ describe("filtering an external RethinkDB table", () => {
     for (const [query, opening] of [
       [customers.slice(0, 10), [LIMIT, [[MAP, [unfilteredUnion]]]]],
       [named.slice(0, 10), [LIMIT, [[MAP, [filteredUnion]]]]],
-      [named.count(), [COUNT, [filteredUnion]]],
+      [named.count(), [COUNT, [[FILTER, [[FILTER, [table]]]]]]],
     ] as const) {
       const start = JSON.stringify(opening).replace(/\]+$/, "");
       expect(BuiltTerm(query).slice(0, start.length)).to.equal(start);
