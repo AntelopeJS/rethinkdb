@@ -112,7 +112,7 @@ async function createTable(dbName: string, name: string) {
 
 async function ensureTables(dbName: string, tableNames: string[]) {
   const db: TermJson = [TermType.DB, [dbName]];
-  const existing = await listNames([TermType.TABLE_LIST, [db]]);
+  const existing = await listTables(db);
   const missing = tableNames.filter((name) => !existing.includes(name));
   await Promise.all(missing.map((name) => createTable(dbName, name)));
   await executeTermJson([TermType.WAIT, [db]]);
@@ -221,6 +221,30 @@ export async function InitializeSchemaDatabase(
       ensureIndexes([TermType.TABLE, [db, tableName]], tableDef.indexes),
     ),
   );
+}
+
+const MISSING_DATABASE_PATTERN = /^Database `[^`]+` does not exist/;
+const DATABASE_READS = 10;
+const DATABASE_READ_DELAY_MS = 10;
+
+/**
+ * The tables of a database that exists. Each thread of the server learns of a new database on its
+ * own, so a connection may not find yet the one another connection listed or created: the read
+ * then runs again.
+ */
+async function listTables(db: TermJson): Promise<string[]> {
+  for (let remaining = DATABASE_READS - 1; ; remaining--) {
+    try {
+      return await listNames([TermType.TABLE_LIST, [db]]);
+    } catch (error) {
+      const isUnseen =
+        isRethinkDBError(error) && MISSING_DATABASE_PATTERN.test(error.message);
+      if (!isUnseen || remaining === 0) {
+        throw error;
+      }
+      await setTimeout(DATABASE_READ_DELAY_MS);
+    }
+  }
 }
 
 export async function retryWithBackoff<T>(
