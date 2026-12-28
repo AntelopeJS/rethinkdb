@@ -11,7 +11,12 @@ import { SelectionStageHandlerOf } from "./selection-stages";
 import { ExternalDatabaseName, GetOptions, IsExternal } from "../../config";
 import { ExternalReads } from "./external-selection";
 import { RunExternalWrite } from "./external-writes";
-import { ConflictWithin } from "./instance-writes";
+import {
+  ConflictWithin,
+  HasComputedKeys,
+  InsertComputed,
+  InsertGiven,
+} from "./instance-writes";
 import {
   FindIndex,
   HasCrossInstanceIndex,
@@ -309,19 +314,10 @@ export class SelectionQuery {
     const insertOpts = this.conflictMode
       ? { conflict: ConflictWithin(tenantId, this.conflictMode) }
       : {};
-    const insertTerm: TermJson = [
-      TermType.INSERT,
-      [this.getTableTerm(), value],
-      insertOpts,
-    ];
-    const result: unknown = await executeTermJson(insertTerm);
-    const generatedKeys = IsWriteResult(result)
-      ? (result.generated_keys ?? [])
-      : [];
-    let generatedIndex = 0;
-    return this.insertRawArgs.map(
-      (doc) => doc[PRIMARY_KEY_FIELD] ?? generatedKeys[generatedIndex++],
-    );
+    const run = HasComputedKeys(this.insertRawArgs)
+      ? InsertComputed
+      : InsertGiven;
+    return run(this.getTableTerm(), value, insertOpts, this.insertRawArgs);
   }
 
   private stampTenantId(value: TermJson, tenantId: string): TermJson {
