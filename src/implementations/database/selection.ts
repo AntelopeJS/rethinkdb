@@ -17,6 +17,7 @@ import {
   InsertComputed,
   InsertGiven,
 } from "./instance-writes";
+import { ReplaceRows } from "./replace";
 import {
   FindIndex,
   HasCrossInstanceIndex,
@@ -399,6 +400,15 @@ export class SelectionQuery {
     );
   }
 
+  /** The rows whose value of `indexName`, an index or a field, `read` matches, without that index. */
+  public selectByScan(indexName: string, read: IndexedRead): TermJson {
+    const { schemaId, tableName } = this;
+    const definition = FindIndex(schemaId, tableName, indexName) ?? {};
+    const declared = { schemaId, tableName, indexName, definition };
+    const predicate = buildIndexPredicate(declared, read.matches);
+    return [TermType.FILTER, [this.term, predicate]];
+  }
+
   private selectWithoutDeclaredIndex(
     index: string | undefined,
     read: IndexedRead,
@@ -515,25 +525,7 @@ export class SelectionQuery {
         `Replace with CROSS_INSTANCE is not supported on table '${this.tableName}' (would silently strip the tenant_id from the replaced document; use update for cross-instance mutations)`,
       );
     }
-    const argId = allocateArgNumber();
-    const oldDoc: TermJson = [TermType.VAR, [argId]];
-    let replaceValue = this.newValue;
-    if (this.tenant.kind === "scoped") {
-      replaceValue = Object.assign({}, replaceValue, {
-        [TENANT_ID_FIELD]: this.tenant.tenantId,
-      });
-    }
-    const merged: TermJson = [
-      TermType.MERGE,
-      [replaceValue, { _id: [TermType.BRACKET, [oldDoc, "_id"]] }],
-    ];
-    const func: TermJson = [
-      TermType.FUNC,
-      [[TermType.MAKE_ARRAY, [argId]], merged],
-    ];
-    const replaceTerm: TermJson = [TermType.REPLACE, [this.term, func]];
-    const result: unknown = await executeTermJson(replaceTerm);
-    return IsWriteResult(result) ? result.replaced : 0;
+    return ReplaceRows(this.term, this.newValue, this.tenant.tenantId);
   }
 
   private async runDelete() {

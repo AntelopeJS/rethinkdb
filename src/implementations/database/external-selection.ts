@@ -13,6 +13,7 @@ import {
   SafeRowPredicate,
   StoredRowPredicate,
 } from "./external-read";
+import { HoldsNull } from "./indexes";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
@@ -314,7 +315,7 @@ export class ExternalReads {
       ];
     }
     const native = this.nativeIndex(schemaId, String(index));
-    if (native) {
+    if (native && ![low, high].some(HoldsNull)) {
       return this.once(native, [
         TermType.BETWEEN,
         [this.tableTerm(), low, high],

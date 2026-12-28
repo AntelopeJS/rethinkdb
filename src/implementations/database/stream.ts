@@ -225,7 +225,10 @@ function handleJoin(
   const predBody = DecodeFunction(predicate, context, [predLeft, predRight]);
   const predicateTerm: TermJson = [
     TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [predArgId, predArgId2]], predBody],
+    [
+      [TermType.MAKE_ARRAY, [predArgId, predArgId2]],
+      [TermType.DEFAULT, [predBody, false]],
+    ],
   ];
 
   const joinResult: TermJson = [joinType, [prev, rightTerm, predicateTerm]];
@@ -400,16 +403,9 @@ function handleNth(
   return [TermType.DEFAULT, [[TermType.NTH, [prev, n]], null]];
 }
 
+/** The distinct values of `field`. A field read from a stream leaves out the rows without it. */
 function buildMappedDistinct(prev: TermJson, field: string): TermJson {
-  return [
-    TermType.DISTINCT,
-    [
-      [
-        TermType.MAP,
-        [prev, rowFunction((row) => [TermType.BRACKET, [row, field]])],
-      ],
-    ],
-  ];
+  return [TermType.DISTINCT, [[TermType.BRACKET, [prev, field]]]];
 }
 
 function buildFieldDistinct(
