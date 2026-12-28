@@ -13,6 +13,7 @@ import type {
 } from "@antelopejs/interface-database-catalog";
 import { r, type RDatum, type RStream } from "rethinkdb-ts";
 
+import { ARRAY_LIMIT } from "../../connection";
 import { Located, Locate, SelectColumns } from "./locate";
 import {
   Mapped,
@@ -24,7 +25,6 @@ import {
 
 const CATEGORY_LIMIT = 25;
 const CATEGORY_MIN_ROWS = 5;
-const ARRAY_LIMIT = 1_000_000;
 const ENUM_LIKE_MIN_ROWS = 100;
 const MONTH_LIMIT = 36;
 const LABEL_DISTINCT_SHARE = 0.9;

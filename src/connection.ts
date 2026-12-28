@@ -117,6 +117,14 @@ export function Disconnect() {
   }
 }
 
+/**
+ * The most elements one list of a query holds. A sort without an index, a `group` and a `distinct`
+ * build such a list, and the server refuses one of more than 100,000 unless a query raises the limit.
+ */
+export const ARRAY_LIMIT = 1_000_000;
+
+const TERM_OPTIONS: RunOptions = { arrayLimit: ARRAY_LIMIT };
+
 export function SendQuery(
   query: TermJson,
   opts?: RunOptions,
@@ -129,6 +137,11 @@ export function SendQuery(
     case "pool":
       return connection.connection.queue(query, opts);
   }
+}
+
+/** Sends a term this module built, with room for its long lists. */
+export function SendTerm(term: TermJson): Promise<Cursor | undefined> {
+  return SendQuery(term, TERM_OPTIONS);
 }
 
 async function Resolve(
@@ -155,7 +168,7 @@ async function Resolve(
 }
 
 export async function executeTermJson(term: TermJson): Promise<any> {
-  return Resolve(term, await SendQuery(term));
+  return Resolve(term, await SendTerm(term));
 }
 
 /** A read abandoned because it ran past `statementTimeoutMs`; the server may still run it. */
@@ -264,7 +277,7 @@ export async function OpenBoundedCursor(
   };
   arm();
   try {
-    const opening = direct.query(term);
+    const opening = direct.query(term, TERM_OPTIONS);
     const cursor = await Promise.race([opening, deadline]);
     assert(cursor, "Query returned no cursor.");
     disarm();
@@ -299,7 +312,9 @@ export async function executeBounded(
     }, timeoutMs);
   });
   try {
-    const running = direct.query(term).then((cursor) => Resolve(term, cursor));
+    const running = direct
+      .query(term, TERM_OPTIONS)
+      .then((cursor) => Resolve(term, cursor));
     return await Promise.race([running, expired]);
   } finally {
     clearTimeout(timer);
