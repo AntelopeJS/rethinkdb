@@ -52,6 +52,15 @@ describe("lookup of an external field holding a list of keys", () => {
     expect(rows).to.have.deep.members(await PlainReads());
   });
 
+  it("finds only the rows a filtered table keeps, not every row its keys name", async () => {
+    const [first] = await PlainReads();
+    const filtered = Customers().filter((row) =>
+      row.key("email").eq("user1@example.com"),
+    );
+    const ids = [CustomerId(2), CustomerId(1)];
+    expect(await LookedUp(ids, "_id", filtered)).to.deep.equal([first]);
+  });
+
   it("replaces the list with every row a native index finds in a sorted table, not only one key's", async () => {
     const emails = ["user2@example.com", "user1@example.com"];
     const rows = await LookedUp(emails, "email", Customers().orderBy("name"));

@@ -193,6 +193,25 @@ describe("the count a replace on an external RethinkDB table answers", () => {
   });
 });
 
+describe("writing to the external rows a filter selects", () => {
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  it("updates and deletes the row a filter matches, not the whole table", async () => {
+    const name = "Filtered";
+    const [id] = await Customers()
+      .insert({ name, email: "filtered@example.com" })
+      .run();
+    const total = await Customers().count().run();
+    const matched = Customers().filter((row) => row.key("name").eq(name));
+    expect(await matched.update({ segment: "one" }).run()).to.equal(1);
+    expect(await Stored(id)).to.have.property("segment", "one");
+    expect(await matched.delete().run()).to.equal(1);
+    expect(await Customers().count().run()).to.equal(total - 1);
+  });
+});
+
 describe("keys and conflicts of an external RethinkDB table", () => {
   before(async () => {
     erp = await RegisterErp();
