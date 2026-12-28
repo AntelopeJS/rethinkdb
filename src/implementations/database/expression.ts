@@ -144,6 +144,50 @@ function FilterBody(body: TermJson | undefined): TermJson {
   ];
 }
 
+/** What `body` makes of `value`, which the server computes once. */
+function Bound(value: TermJson, body: (bound: TermJson) => TermJson): TermJson {
+  const argId = allocateArgNumber();
+  const func = [
+    TermType.FUNC,
+    [[TermType.MAKE_ARRAY, [argId]], body([TermType.VAR, [argId]])],
+  ];
+  return [TermType.FUNCALL, [func, value]];
+}
+
+function BinaryByte(byte: number): TermJson {
+  const data = Buffer.from([byte]).toString("base64");
+  return { $reql_type$: "BINARY", data };
+}
+
+/** The bytes of `text` that start a codepoint in UTF-8: all but those from 0x80 to 0xBF. */
+function CountStartingBytes(text: TermJson): TermJson {
+  return Bound([TermType.COERCE_TO, [text, "BINARY"]], (bytes) => {
+    const argId = allocateArgNumber();
+    const index: TermJson = [TermType.VAR, [argId]];
+    const byte = [TermType.SLICE, [bytes, index, [TermType.ADD, [index, 1]]]];
+    const isStart = [
+      TermType.OR,
+      [
+        [TermType.LT, [byte, BinaryByte(0x80)]],
+        [TermType.GE, [byte, BinaryByte(0xc0)]],
+      ],
+    ];
+    const indexes = [TermType.RANGE, [[TermType.COUNT, [bytes]]]];
+    const starts = [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], isStart]];
+    return [TermType.COUNT, [[TermType.FILTER, [indexes, starts]]]];
+  });
+}
+
+/**
+ * The codepoints of `text`. A split by "" is fast, but leaves a combining mark with the character
+ * before it, so a text that holds one has its bytes counted instead.
+ */
+function CountCodepoints(text: TermJson): TermJson {
+  const hasMark = [TermType.NE, [[TermType.MATCH, [text, "\\p{M}"]], null]];
+  const pieces = [TermType.COUNT, [[TermType.SPLIT, [text, ""]]]];
+  return [TermType.BRANCH, [hasMark, CountStartingBytes(text), pieces]];
+}
+
 const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
   ["eq", ComparedWith(TermType.EQ)],
   ["ne", ComparedWith(TermType.NE)],
@@ -188,22 +232,7 @@ const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
       return result;
     },
   ],
-  [
-    "str_len",
-    (expr) => [
-      TermType.FUNCALL,
-      [
-        [
-          TermType.FUNC,
-          [
-            [TermType.MAKE_ARRAY, [allocateArgNumber()]],
-            [TermType.COUNT, [[TermType.SPLIT, [expr.value, ""]]]],
-          ],
-        ],
-        expr.value,
-      ],
-    ],
-  ],
+  ["str_len", (expr) => Bound(expr.value, CountCodepoints)],
   [
     "str_match",
     (expr, regex: TermJson) => {
