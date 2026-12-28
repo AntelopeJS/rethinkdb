@@ -1,13 +1,20 @@
 import { expect } from "chai";
 import { r, type RDatum } from "rethinkdb-ts";
+import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import {
   CROSS_INSTANCE,
   type Schema,
 } from "@antelopejs/interface-database/schema";
 
 import { GetOptions } from "../config";
+import { SelectionQuery } from "../implementations/database/selection";
 import { type ErpTables, Native, RegisterErp } from "./erp";
-import { AdminConnection, CustomerId, OrderId } from "./fixture";
+import {
+  AdminConnection,
+  CLIENT_DATABASE,
+  CustomerId,
+  OrderId,
+} from "./fixture";
 
 const DAY_MS = 86_400_000;
 const SHORT_TIMEOUT_MS = 50;
@@ -88,6 +95,16 @@ describe("the values an external RethinkDB table answers", () => {
     expect(legacy).to.include({ price: null, active: null, label: "Legacy" });
     const customer = await Table("customers").get(CustomerId(7)).run();
     expect(customer).to.not.have.property("phone");
+  });
+
+  it("counts the distinct values of a field as declared, not the rows or the stored values", async () => {
+    const products = await RegisterErp(
+      { products: { fields: { active: "string" }, indexes: {} } },
+      "erp_count_field",
+    );
+    expect(
+      await products.instance().table("products").count("active").run(),
+    ).to.equal(new Set([null, "yes"]).size);
   });
 
   it("lists with a filter, a search, a sort and a page, as native ReQL does", async () => {
@@ -220,6 +237,40 @@ describe("reads an external RethinkDB table's own indexes serve", () => {
     expect(
       await Table("customers").getAll("vip", "tag_set").count().run(),
     ).to.equal(0);
+  });
+
+  it("counts the stored rows, without building the declared fields of each one first", async () => {
+    const orders = [
+      TermType.TABLE,
+      [[TermType.DB, [CLIENT_DATABASE]], "orders"],
+    ];
+    const key = CustomerId(7);
+    const index = "customer_id";
+    for (const [query, rows] of [
+      [Table("orders").count(), orders],
+      [
+        Table("orders").getAll(key, index).count(),
+        [TermType.GET_ALL, [orders, key], { index }],
+      ],
+    ] as const) {
+      expect(await query.run()).to.be.above(0);
+      const context = SelectionQuery.newContext();
+      expect(
+        SelectionQuery.buildTermJson(query.build(), context),
+      ).to.deep.equal([TermType.COUNT, [rows]]);
+    }
+  });
+
+  it("counts a row once per key that reads it, not once per table row or distinct row", async () => {
+    const [first, second] = [CustomerId(1), CustomerId(2)];
+    const customers = Table("customers");
+    expect(
+      await customers.getAll([first, first, second]).count().run(),
+    ).to.equal(3);
+    const tagged = await customers.getAll("vip", "tags").run();
+    expect(
+      await customers.getAll(["vip", "vip"], "tags").count().run(),
+    ).to.equal(2 * tagged.length);
   });
 });
 
