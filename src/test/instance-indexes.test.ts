@@ -224,7 +224,7 @@ describe("Instance-prefixed indexes", function () {
   it("keeps scoped orderBy unindexed", scopedOrderBy);
   it("uses the unprefixed index for crossInstance indexes", crossInstanceIndex);
   it(
-    "keeps the index of a cross-instance sort that a filter follows, which leaves out the documents missing the field",
+    "keeps the index of a cross-instance sort that a filter follows, and the documents missing the field",
     crossInstanceFilteredSort,
   );
   it(
@@ -381,10 +381,16 @@ async function crossInstanceIndex() {
 
 async function crossInstanceFilteredSort() {
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
-  const sorted: Item[] = await items.orderBy("category").filter(isRanked).run();
+  const query = items.orderBy("category").filter(isRanked);
+  const byIndex = [TermType.ORDER_BY, [table], { index: "category" }];
+  assert.ok(
+    JSON.stringify(buildTerm(query)).includes(JSON.stringify(byIndex)),
+    "the sort reads no index",
+  );
+  const sorted: Item[] = await query.run();
   assert.deepEqual(
     sorted.map((item) => item._id),
-    ["a1", "a3", "b1", "a2", "b2"],
+    ["a4", "b3", "a1", "a3", "b1", "a2", "b2"],
   );
 }
 
