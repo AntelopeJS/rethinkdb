@@ -138,16 +138,15 @@ export async function Ends(
   name: string,
   primaryKey: string,
 ): Promise<[string, string] | undefined> {
-  const firsts: unknown = await Table(name)
-    .orderBy({ index: primaryKey })
-    .limit(1)
-    .map((row) => row(primaryKey).typeOf())
-    .run();
-  const lasts: unknown = await Table(name)
-    .orderBy({ index: r.desc(primaryKey) })
-    .limit(1)
-    .map((row) => row(primaryKey).typeOf())
-    .run();
+  const [firsts, lasts]: unknown[] = await Promise.all(
+    [primaryKey, r.desc(primaryKey)].map((index) =>
+      Table(name)
+        .orderBy({ index })
+        .limit(1)
+        .map((row) => row(primaryKey).typeOf())
+        .run(),
+    ),
+  );
   const [first] = IsTextList(firsts) ? firsts : [];
   const [last] = IsTextList(lasts) ? lasts : [];
   return first && last ? [first, last] : undefined;
@@ -203,19 +202,28 @@ export async function Indexes(name: string): Promise<IndexFacts[]> {
     : [];
 }
 
-/** Reads one table's facts, writing nothing; a table the database lacks fails, naming it. */
+/**
+ * Reads one table's facts, writing nothing. `listed` spares a listing per table: only a table it
+ * lacks is looked for again, and fails, naming it, when the database still lacks it.
+ */
 export async function ProbeTable(
   path: string,
   name: string,
+  listed: string[],
 ): Promise<TableFacts> {
-  if (!(await TableNames()).includes(name)) {
+  if (!listed.includes(name) && !(await TableNames()).includes(name)) {
     throw new Error(
       `Table '${path}' reads table ${name}, which database ${ExternalDatabaseName()} does not have`,
     );
   }
   const info: TableInfo = await Table(name).info().run();
   const primaryKey = info.primary_key ?? DEFAULT_PRIMARY_KEY;
-  const indexes = await Indexes(name);
+  const [indexes, ends, uuidKeys, sample] = await Promise.all([
+    Indexes(name),
+    Ends(name, primaryKey),
+    UuidKeys(name, primaryKey),
+    SampleTypes(name),
+  ]);
   return {
     name,
     primaryKey,
@@ -224,8 +232,8 @@ export async function ProbeTable(
       0,
     ),
     indexes,
-    ends: await Ends(name, primaryKey),
-    uuidKeys: await UuidKeys(name, primaryKey),
-    sample: await SampleTypes(name),
+    ends,
+    uuidKeys,
+    sample,
   };
 }

@@ -1,8 +1,9 @@
 import { expect } from "chai";
 import { r } from "rethinkdb-ts";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetOptions, type Options, SetOptions } from "../config";
-import { AdminConnection, CLIENT_DATABASE } from "./fixture";
+import { AdminConnection, CLIENT_DATABASE, WriterUrl } from "./fixture";
 
 const OWNED_DATABASES = ["erp", "__instances__"];
 
@@ -16,6 +17,17 @@ describe("an external RethinkDB instance at startup", () => {
       expect(tables).to.not.include("__instances__");
     } finally {
       await connection.close();
+    }
+  });
+
+  it("registers a schema without tables on an absent database, instead of failing to list its tables", async () => {
+    const configured = GetOptions();
+    SetOptions({ ...configured, url: WriterUrl("erp_absent") });
+    try {
+      const empty = new Schema("erp_empty", {});
+      expect(await empty.listInstances().run()).to.deep.equal([]);
+    } finally {
+      SetOptions({ ...configured, url: WriterUrl(CLIENT_DATABASE) });
     }
   });
 });

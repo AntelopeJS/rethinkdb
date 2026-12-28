@@ -2,7 +2,7 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../../utils/logger";
 import { DescribeTable, type ExternalTable } from "./external-descriptor";
-import { ProbeTable } from "./external-probe";
+import { ProbeTable, TableNames } from "./external-probe";
 
 export type { ExternalTable } from "./external-descriptor";
 
@@ -16,8 +16,10 @@ export async function RegisterExternalSchema(
   schema: SchemaDefinition,
 ): Promise<Record<string, ExternalTable>> {
   const tables: Record<string, ExternalTable> = {};
-  for (const [tableId, table] of Object.entries(schema)) {
-    const facts = await ProbeTable(`${schemaId}.${tableId}`, tableId);
+  const declared = Object.entries(schema);
+  const listed = declared.length > 0 ? await TableNames() : [];
+  for (const [tableId, table] of declared) {
+    const facts = await ProbeTable(`${schemaId}.${tableId}`, tableId, listed);
     const described = DescribeTable({ schemaId, tableId, table }, facts);
     described.warnings.forEach((warning) => Logger.Warn(warning));
     described.notices.forEach((notice) => Logger.Info(notice));

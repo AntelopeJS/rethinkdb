@@ -11,13 +11,18 @@ const READER_USER = "erp_reader";
 
 export const WRITER_USER = "erp_writer";
 
-export const ACCOUNT_PASSWORD = "erp-password";
+const ACCOUNT_PASSWORD = "erp-password";
 
 /** The test server: 127.0.0.1:28015, or the port `RETHINKDB_TEST_PORT` names. */
 export const SERVER = {
   host: "127.0.0.1",
   port: Number(process.env.RETHINKDB_TEST_PORT ?? 28015),
 };
+
+/** The `url` of an external instance that reads `database` as the writer account. */
+export function WriterUrl(database: string): string {
+  return `rethinkdb://${WRITER_USER}:${ACCOUNT_PASSWORD}@${SERVER.host}:${SERVER.port}/${database}`;
+}
 
 const CUSTOMER_COUNT = 500;
 const PRODUCT_COUNT = 300;

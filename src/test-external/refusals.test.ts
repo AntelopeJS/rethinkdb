@@ -91,4 +91,16 @@ describe("an external schema whose registration fails", () => {
       );
     }
   });
+
+  it("names the first table that fails, instead of a later one that fails sooner", async () => {
+    const definition = {
+      products_mixed: { fields: { _id: "string" }, indexes: {} },
+      ghost: { fields: { a: "string" }, indexes: {} },
+    };
+    await Schemas.register("erp_first", definition);
+    const first = new Schema("erp_first", definition);
+    expect(
+      await Refusal(() => first.instance().table("ghost").run()),
+    ).to.contain("Field 'erp_first.products_mixed._id' is declared");
+  });
 });

@@ -1,11 +1,10 @@
 import { defineConfig } from "@antelopejs/interface-core/config";
 
 import {
-  ACCOUNT_PASSWORD,
   CLIENT_DATABASE,
   SeedClientDatabase,
   SERVER,
-  WRITER_USER,
+  WriterUrl,
 } from "../test-external/fixture";
 
 const EXTERNAL_MODE = "external";
@@ -27,7 +26,7 @@ async function ExternalConfig() {
   await SeedClientDatabase();
   return {
     mode: EXTERNAL_MODE,
-    url: `rethinkdb://${WRITER_USER}:${ACCOUNT_PASSWORD}@${SERVER.host}:${SERVER.port}/${CLIENT_DATABASE}`,
+    url: WriterUrl(CLIENT_DATABASE),
     catalog: { enabled: true },
   };
 }
