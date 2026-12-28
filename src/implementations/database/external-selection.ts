@@ -1,5 +1,6 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
+import { IsQueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { executeBounded, executeTermJson } from "../../connection";
@@ -15,6 +16,7 @@ import {
   StoredRowPredicate,
 } from "./external-read";
 import { HoldsNull } from "./indexes";
+import { IsOnlyCounted } from "./instance-sort";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
@@ -336,13 +338,20 @@ export class ExternalReads {
    * An `orderBy` that comes first, on the primary key or a native index, sorts the table by that
    * index before normalizing: the selections to read one after the other, the rows a secondary index
    * lacks last. Undefined when it cannot. A `multi` index cannot: it holds a row once per element.
+   * A sort that is only counted answers `term` unsorted, with the rows an index would leave out.
    */
   public indexedOrder(
     term: TermJson,
-    stage: QueryStage | undefined,
+    stages: QueryStage[],
   ): TermJson[] | undefined {
-    const isTable = Array.isArray(term) && term[0] === TermType.TABLE;
-    if (!isTable || stage?.stage !== "orderBy") {
+    const [stage] = stages;
+    if (!IsQueryStage(stage, "orderBy")) {
+      return undefined;
+    }
+    if (IsOnlyCounted(stages, stage)) {
+      return [term];
+    }
+    if (!Array.isArray(term) || term[0] !== TermType.TABLE) {
       return undefined;
     }
     const index: string = stage.options.index;

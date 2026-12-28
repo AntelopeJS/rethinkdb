@@ -74,7 +74,8 @@ have more than one type, or one type that the table above does not list, such as
 
 `get`, `getAll`, and `between` by `_id` or by a declared index read the primary index of the table,
 or its own index over the same fields. An `orderBy` that comes first sorts by such an index too,
-unless it is a `multi` index. When the table has no such index, the read scans the table, and a dot
+unless it is a `multi` index. RethinkDB leaves out of an index the rows that hold an object there, so
+the sorted rows lack them, while a count of the sorted rows includes them. When the table has no such index, the read scans the table, and a dot
 in a field of the declared index steps into a nested object.
 Every later stage compares the declared values, so a filter scans the table, as any ReQL `filter`
 does.

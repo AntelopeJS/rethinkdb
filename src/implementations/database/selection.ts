@@ -215,7 +215,7 @@ export class SelectionQuery {
     this.rawTarget = this.term;
     this.streamStages = streamStages;
     if (this.external && (!writeStage || streamStages.length > 0)) {
-      const ordered = this.external.indexedOrder(this.term, streamStages[0]);
+      const ordered = this.external.indexedOrder(this.term, streamStages);
       this.streamStages = ordered ? streamStages.slice(1) : streamStages;
       ({ term: this.term, stages: streamStages } = this.external.rows(
         ordered ?? [this.term],

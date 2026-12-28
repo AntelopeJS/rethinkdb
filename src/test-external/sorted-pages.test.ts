@@ -260,6 +260,24 @@ describe("filtered pages of external rows sorted by an index", () => {
     expect(rows).to.have.length(PAGE);
   });
 
+  it("are counted with a row whose value no index holds, unlike a count of the rows the index sorts", async () => {
+    const row = {
+      id: "reading-object",
+      kind: KIND,
+      divisor: 1,
+      label: "Reading of an object",
+      position: { at: 1 },
+    };
+    await Native((table) => table(READINGS).insert(row));
+    try {
+      expect(await sorted().count().run()).to.equal(readings.length + 1);
+      const stored = readings.filter(({ kind }) => kind === KIND);
+      expect(await ofKind().count().run()).to.equal(stored.length + 1);
+    } finally {
+      await Native((table) => table(READINGS).get(row.id).delete());
+    }
+  });
+
   for (const direction of ["asc", "desc"] as const) {
     it(`hold the matching rows of the index, then those it lacks, sorted ${direction}`, async () => {
       const isMatch = ({ kind }: Reading) => kind < 40;
