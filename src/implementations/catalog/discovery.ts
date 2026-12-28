@@ -7,13 +7,26 @@ import type {
   RelationSummary,
   RelationWrites,
 } from "@antelopejs/interface-database-catalog";
-import { type Connection, r, type RStream, type RTable } from "rethinkdb-ts";
+import {
+  type Connection,
+  r,
+  type RDatum,
+  type RStream,
+  type RTable,
+} from "rethinkdb-ts";
 
 import { ExternalDatabaseName, GetOptions } from "../../config";
 import { KeyOf } from "../database/external-descriptor";
 import { IsText } from "../database/utils";
 import { Ends, Indexes, Table, UuidKeys } from "../database/external-probe";
-import { Described, type Source, SourceFor, ValueOf } from "./measures";
+import {
+  Described,
+  Failure,
+  Mapped,
+  type Source,
+  SourceFor,
+  ValueOf,
+} from "./measures";
 
 /** A table of the configured database, with what its listing and its info say. */
 export interface ListedTable {
@@ -40,6 +53,7 @@ const SYSTEM_DATABASE = "rethinkdb";
 const DOMINANT_SHARE = 0.8;
 const PERCENT = 100;
 const NULL_TYPE = "NULL";
+const ARRAY_TYPE = "ARRAY";
 const READ_ONLY =
   "an embedded value comes back altered by a read, so it is never written";
 
@@ -49,7 +63,7 @@ const READINGS = new Map<string, string>([
   ["BOOL", "boolean"],
   ["PTYPE<TIME>", "date"],
   ["OBJECT", "object"],
-  ["ARRAY", "array"],
+  [ARRAY_TYPE, "array"],
 ]);
 
 export async function ReadInfo(): Promise<CatalogInfo> {
@@ -160,20 +174,25 @@ function FieldTypes(
 
 /**
  * The ReQL types of every top-level field of the source, in first-seen order. A sample whose read
- * runs out of time is read again from its first 1,000 rows.
+ * does not finish is read again from its first 1,000 rows, and one that still does not finish
+ * rejects: it says nothing of the fields.
  */
 async function SampledFields(
   source: Source,
+  relation: string,
 ): Promise<Map<string, FieldType[]>> {
-  const measured = await FieldTypes(source.rows());
-  const groups: [string, string, number][] =
-    ValueOf(
-      measured.status === "timeout"
-        ? await FieldTypes(source.head(FALLBACK_ROWS))
-        : measured,
-    ) ?? [];
+  const whole = await FieldTypes(source.rows());
+  const sampled =
+    whole.status === "ok"
+      ? whole
+      : await FieldTypes(source.head(FALLBACK_ROWS));
+  if (sampled.status !== "ok") {
+    throw new Error(
+      `The sample of '${relation}' did not finish: ${Failure(sampled)}`,
+    );
+  }
   const fields = new Map<string, FieldType[]>();
-  for (const [field, type, count] of groups) {
+  for (const [field, type, count] of sampled.value) {
     fields.set(field, [...(fields.get(field) ?? []), { type, count }]);
   }
   return fields;
@@ -199,13 +218,19 @@ function Shares(types: FieldType[]): string {
     .join(" | ");
 }
 
+/** The type of at least 80% of a field's values, when one is. */
+function Dominant(types: FieldType[]): string | undefined {
+  const values = Values(types);
+  const [first] = values;
+  return first && first.count >= DOMINANT_SHARE * Total(values)
+    ? first.type
+    : undefined;
+}
+
 function Accepts(types: FieldType[], elements: FieldType[]): DeclaredReading[] {
   const values = Values(types);
   const [first] = values;
-  const kind =
-    first && first.count >= DOMINANT_SHARE * Total(values)
-      ? READINGS.get(first.type)
-      : undefined;
+  const kind = READINGS.get(Dominant(types) ?? "");
   if (!kind) {
     return [];
   }
@@ -229,23 +254,51 @@ function ArrayDeclaration(elements: FieldType[]): string | undefined {
   return kind && kind !== "array" ? `${kind}[]` : undefined;
 }
 
+/** Why a field whose values are mostly of the type `dominant` has no declaration. */
+function Unsupported(
+  types: FieldType[],
+  dominant: string | undefined,
+  elements: Measure<FieldType[]>,
+): string {
+  if (Values(types).length === 0) {
+    return "the sample holds only null for it";
+  }
+  if (!dominant) {
+    return `no type covers 80% of the sampled values: ${Shares(types)}`;
+  }
+  if (dominant !== ARRAY_TYPE) {
+    return `values of type ${dominant} are not supported`;
+  }
+  if (elements.status !== "ok") {
+    return `the read of its elements did not finish: ${Failure(elements)}`;
+  }
+  const values = Values(elements.value);
+  if (values.length === 0) {
+    return "the sample holds no element of it";
+  }
+  return values.length === 1
+    ? `elements of type ${values[0].type} are not supported`
+    : `its elements are of more than one type: ${Shares(values)}`;
+}
+
+/** The types of the elements of a field's lists; the rows whose value is no list add none. */
 async function ElementTypes(
   source: Source,
   field: string,
-): Promise<FieldType[]> {
-  const groups: [string, number][] =
-    ValueOf(
-      await Described(
-        source
-          .rows()
-          .concatMap((row) => row(field).default([]))
-          .group((element) => element.typeOf())
-          .count()
-          .ungroup()
-          .map((group) => [group("group"), group("reduction")]),
-      ),
-    ) ?? [];
-  return groups.map(([type, count]) => ({ type, count }));
+): Promise<Measure<FieldType[]>> {
+  return Mapped(
+    await Described<[string, number][]>(
+      source
+        .rows()
+        .filter((row: RDatum) => row(field).typeOf().eq(ARRAY_TYPE))
+        .concatMap((row) => row(field))
+        .group((element) => element.typeOf())
+        .count()
+        .ungroup()
+        .map((group) => [group("group"), group("reduction")]),
+    ),
+    (groups) => groups.map(([type, count]) => ({ type, count })),
+  );
 }
 
 async function Column(
@@ -255,9 +308,12 @@ async function Column(
   types: FieldType[],
   rows: number,
 ): Promise<ColumnDescription> {
-  const elements =
-    Values(types)[0]?.type === "ARRAY" ? await ElementTypes(source, name) : [];
-  const accepts = Accepts(types, elements);
+  const dominant = Dominant(types);
+  const elements: Measure<FieldType[]> =
+    dominant === ARRAY_TYPE
+      ? await ElementTypes(source, name)
+      : { status: "ok", value: [] };
+  const accepts = Accepts(types, ValueOf(elements) ?? []);
   const kind = READINGS.get(Values(types)[0]?.type ?? "");
   const column: ColumnDescription = {
     name,
@@ -270,10 +326,7 @@ async function Column(
     comment: null,
   };
   if (accepts.length === 0) {
-    column.unsupported =
-      Values(types).length === 0
-        ? "the sample holds only null for it"
-        : `no type covers 80% of the sampled values: ${Shares(types)}`;
+    column.unsupported = Unsupported(types, dominant, elements);
   }
   if (kind === "object" || kind === "array") {
     column.readOnly = READ_ONLY;
@@ -287,7 +340,7 @@ export async function DescribeTable(
 ): Promise<RelationDescription> {
   const summary = await Summarize(table);
   const source = SourceFor(table.name, table.estimatedRows, table.uuidKeys);
-  const fields = await SampledFields(source);
+  const fields = await SampledFields(source, `${summary.schema}.${table.name}`);
   const rows = Math.max(
     0,
     ...[...fields.values()].map((types) => Total(types)),
