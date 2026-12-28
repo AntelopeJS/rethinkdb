@@ -203,7 +203,7 @@ function Split(
     if (
       name === ID_FIELD ||
       name === table.primaryKey ||
-      DROPPED_KEYS.has(name)
+      (!descriptor && DROPPED_KEYS.has(name))
     ) {
       continue;
     }

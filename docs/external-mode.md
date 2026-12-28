@@ -97,7 +97,7 @@ the work itself with an index or a smaller range.
 `insert`, `update`, `replace`, and `delete` work on every table whose keys share one type.
 
 - A payload names declared fields only. The module refuses any other key by name, `_internal`
-  included. It drops `_instance` and `tenant_id`.
+  included. It drops `_instance` and `tenant_id`, unless the table declares a field of that name.
 - `object` and array fields are read-only. `insert` refuses a value for one, and `update` and
   `replace` ignore it.
 - A field sent as `undefined` counts as left out: `insert` and `update` do not write it, and
