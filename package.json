@@ -19,7 +19,9 @@
     "url": "git+https://github.com/AntelopeJS/rethinkdb.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/test",
+    "!dist/test-external"
   ],
   "main": "dist/index.js",
   "publishConfig": {
