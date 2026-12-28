@@ -141,7 +141,7 @@ export class ExternalReads {
   public requireKey(): KeyClass {
     if (!this.table.key) {
       throw new Error(
-        `Table ${this.table.table} has primary keys of more than one type, so its rows have no _id and cannot be read by key: filter on a field, or getAll by a field name`,
+        `The rows of table ${this.table.table} have no _id and cannot be read by key, since ${this.table.keyless}: filter on a field, or getAll by a field name`,
       );
     }
     return this.table.key;
@@ -157,13 +157,15 @@ export class ExternalReads {
 
   /**
    * The rows an external write applies to: the native selection itself, or, when stream stages
-   * selected them, the rows of the `_id`s those stages answer.
+   * selected them, the rows of the `_id`s those stages answer. A table without a usable key keeps its
+   * selection, which the write refuses.
    */
   public async writeTarget(
     selected: TermJson | undefined,
     raw: TermJson,
   ): Promise<TermJson> {
-    if (selected === undefined) {
+    const { key } = this.table;
+    if (selected === undefined || !key) {
       return raw;
     }
     const read: TermJson = [
@@ -175,7 +177,6 @@ export class ExternalReads {
       timeoutMs === undefined
         ? await executeTermJson(read)
         : await executeBounded(read, timeoutMs);
-    const key = this.requireKey();
     return [
       TermType.GET_ALL,
       [

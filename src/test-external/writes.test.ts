@@ -107,7 +107,7 @@ describe("writing to an external RethinkDB table", () => {
     const twin = { _id: CustomerId(1), name: "Twin" };
     const error = await Refusal(() => Customers().insert(twin).run());
     expect(IsDuplicateKeyError(error)).to.equal(true);
-    expect(error).to.include({ index: "id" });
+    expect(error).to.deep.include({ index: "_id", fields: ["_id"] });
     expect(error.message)
       .to.not.contain("example.com")
       .and.to.not.contain("Customer 1");
