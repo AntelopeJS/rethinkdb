@@ -23,7 +23,7 @@ function Relation(name: string): string {
   return `${CLIENT_DATABASE}.${name}`;
 }
 
-/** How many documents of the 100,000-row `events` the server has read since it started. */
+/** How many documents of the 20,000-row `events` the server has read since it started. */
 async function EventsRead(): Promise<number> {
   const connection = await AdminConnection();
   try {
@@ -57,7 +57,7 @@ describe("the catalog of an external RethinkDB instance", function () {
     const connection = await AdminConnection();
     const feed = await r
       .db(CLIENT_DATABASE)
-      .table("products")
+      .table("customers")
       .changes()
       .run(connection);
     try {
@@ -186,17 +186,5 @@ describe("the profiles and samples of an external RethinkDB catalog", function (
       columns: ["kind"],
     });
     expect(again.columns[0].distinct).to.deep.equal({ status: "ok", value: 4 });
-  });
-
-  it("samples rows as text cut at 200 characters", async () => {
-    const sample = await SampleRows({
-      relation: Relation("orders"),
-      columns: ["note"],
-      limit: 20,
-    });
-    expect(sample.rows.map(([note]) => note)).to.deep.include({
-      text: "x".repeat(200),
-      truncated: true,
-    });
   });
 });

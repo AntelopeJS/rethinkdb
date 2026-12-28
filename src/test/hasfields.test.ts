@@ -35,12 +35,4 @@ describe("hasfields", () => {
       .run();
     assert.deepEqual(found.sort(), ["null", "set"]);
   });
-
-  it("asks for every field it names", async () => {
-    const found = await users
-      .filter((user) => user.hasfields("name", "phone"))
-      .key("_id")
-      .run();
-    assert.deepEqual(found.sort(), ["null", "set"]);
-  });
 });

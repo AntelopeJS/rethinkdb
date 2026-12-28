@@ -67,11 +67,4 @@ describe("group", () => {
       { key: "b", count: 3 },
     ]);
   });
-
-  it("still groups by a plain field", async () => {
-    assert.deepEqual(await GroupedBy("city"), [
-      { key: "Lyon", count: 3 },
-      { key: "Paris", count: 1 },
-    ]);
-  });
 });

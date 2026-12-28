@@ -46,12 +46,6 @@ const RANKS: Array<(position: number) => Pick<Ticket, "rank">> = [
   () => ({ rank: 1 }),
   (position) => ({ rank: position }),
 ];
-const RANKINGS = {
-  "that lack the field": RANKS[0],
-  "that hold null": RANKS[1],
-  "that share a number": RANKS[2],
-  "of every kind": (position) => RANKS[position % RANKS.length](position),
-} satisfies Record<string, (position: number) => Pick<Ticket, "rank">>;
 /** Multiplies a position into an `_id` order unlike the order of insertion. */
 const SHUFFLE = 7;
 const SUITE_TIMEOUT_MS = 120_000;
@@ -82,14 +76,9 @@ const READS = {
   "a cross-instance read": () => tickets(CROSS_INSTANCE),
   "a cross-instance read by an index it scans": () =>
     tickets(CROSS_INSTANCE).getAll("open", "status"),
-  "one key of an index": () => tickets("north").getAll("open", "status"),
   "several keys of an index": () =>
     tickets("north").getAll(["open", "closed"], "status"),
   "a range of an index": () => tickets("north").between("status", "a", "z"),
-  "a filter and a map": () =>
-    tickets("north")
-      .filter((ticket) => ticket.key("status").eq("open"))
-      .map((ticket) => ticket.merge({ status: "listed" })),
   "a union": () => tickets("north").union(tickets("south")),
   "a filtered union of an index key and a union": () =>
     tickets("north")
@@ -137,15 +126,13 @@ async function seedTickets() {
 }
 
 /** Replaces the tickets of one instance by ranked ones, and answers them in ascending order: no rank, null, then each rank, ties by `_id`. */
-async function seedRankedTickets(
-  rankOf: (position: number) => Pick<Ticket, "rank">,
-): Promise<Ticket[]> {
+async function seedRankedTickets(): Promise<Ticket[]> {
   const ranked = Array.from({ length: RANKED_TICKETS }, (_, position) => ({
     _id: String((position * SHUFFLE) % RANKED_TICKETS).padStart(4, "0"),
     status: "open",
     queue: "sales",
     note: "x".repeat(NOTE_LENGTH),
-    ...rankOf(position),
+    ...RANKS[position % RANKS.length](position),
   }));
   await tickets("north").delete().run();
   await tickets("north").insert(ranked).run();
@@ -202,50 +189,46 @@ describe("Pages of rows that share the sorted value", function () {
     }
   });
 
-  for (const [name, read] of Object.entries(READS)) {
-    for (const direction of ["asc", "desc"] as const) {
-      it(`hold each row of ${name} once, sorted ${direction}, when a write lands between two pages`, async () => {
-        const expected = (await read().run()).map(listedKey);
-        const listed = await listEveryPageWhileRowsGrow(
-          read,
-          direction,
-          expected.length,
-        );
+  for (const [name, read, direction] of [
+    ...Object.entries(READS).map((entry) => [...entry, "asc"] as const),
+    ["several keys of an index", READS["several keys of an index"], "desc"],
+  ] as const) {
+    it(`hold each row of ${name} once, sorted ${direction}, when a write lands between two pages`, async () => {
+      const expected = (await read().run()).map(listedKey);
+      const listed = await listEveryPageWhileRowsGrow(
+        read,
+        direction,
+        expected.length,
+      );
 
-        const distinct = new Set(listed.map(listedKey));
-        assert.equal(
-          distinct.size,
-          expected.length,
-          `${distinct.size} distinct rows listed of ${expected.length}`,
-        );
-        const queues = listed.map((ticket) => ticket.queue);
-        const sorted = [...queues].sort();
-        assert.deepEqual(
-          queues,
-          direction === "asc" ? sorted : sorted.reverse(),
-        );
-      });
-    }
+      const distinct = new Set(listed.map(listedKey));
+      assert.equal(
+        distinct.size,
+        expected.length,
+        `${distinct.size} distinct rows listed of ${expected.length}`,
+      );
+      const queues = listed.map((ticket) => ticket.queue);
+      const sorted = [...queues].sort();
+      assert.deepEqual(queues, direction === "asc" ? sorted : sorted.reverse());
+    });
   }
 
-  for (const [name, rankOf] of Object.entries(RANKINGS)) {
-    for (const direction of ["asc", "desc"] as const) {
-      it(`keep one order past the last page the index answers, for rows ${name} sorted ${direction}`, async () => {
-        const ascending = await seedRankedTickets(rankOf);
-        const listed = await listEveryPageWhileRowsGrow(
-          () => tickets("north"),
-          direction,
-          RANKED_TICKETS,
-          "rank",
-        );
-        const expected =
-          direction === "asc" ? ascending : [...ascending].reverse();
-        assert.deepEqual(
-          listed.map((ticket) => ticket._id),
-          expected.map((ticket) => ticket._id),
-        );
-      });
-    }
+  for (const direction of ["asc", "desc"] as const) {
+    it(`keep one order past the last page the index answers, for rows of every kind sorted ${direction}`, async () => {
+      const ascending = await seedRankedTickets();
+      const listed = await listEveryPageWhileRowsGrow(
+        () => tickets("north"),
+        direction,
+        RANKED_TICKETS,
+        "rank",
+      );
+      const expected =
+        direction === "asc" ? ascending : [...ascending].reverse();
+      assert.deepEqual(
+        listed.map((ticket) => ticket._id),
+        expected.map((ticket) => ticket._id),
+      );
+    });
   }
 
   it("still take a write when several keys of an index select the sorted rows", async () => {

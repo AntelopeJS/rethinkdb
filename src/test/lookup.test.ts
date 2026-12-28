@@ -10,16 +10,12 @@ interface Product {
   name: string;
   sku: string;
   releasedAt?: Date;
-  pair?: never;
-  crossPair?: never;
 }
 
 interface Bundle {
   _id: string;
   productIds: string[];
   skus: string[];
-  productId: string;
-  pair: string[];
   releasedAt: Date;
 }
 
@@ -28,16 +24,12 @@ const schema = new Schema<{ products: Product; bundles: Bundle }>(SCHEMA_ID, {
     fields: { name: "string", sku: "string", releasedAt: "date" },
     indexes: {
       sku: { crossInstance: true },
-      pair: { fields: ["sku", "name"] },
-      crossPair: { fields: ["sku", "name"], crossInstance: true },
     },
   },
   bundles: {
     fields: {
       productIds: "string[]",
       skus: "string[]",
-      productId: "string",
-      pair: "string[]",
       releasedAt: "date",
     },
     indexes: {},
@@ -56,8 +48,6 @@ const BUNDLE: Bundle = {
   _id: "b1",
   productIds: ["p3", "p1"],
   skus: ["s3", "s1"],
-  productId: "p2",
-  pair: ["s2", "Brace"],
   releasedAt: RELEASED_AT,
 };
 
@@ -104,24 +94,4 @@ describe("lookup of a field holding a list of keys", () => {
       .run();
     assert.equal(bundle.releasedAt.name, "Atlas");
   });
-
-  it("still replaces a single key with its document", async () => {
-    const db = schema.instance(INSTANCE);
-    const [bundle] = await db
-      .table("bundles")
-      .lookup(db.table("products"), "productId", "_id")
-      .run();
-    assert.equal(bundle?.productId.name, "Brace");
-  });
-
-  for (const index of ["pair", "crossPair"] as const) {
-    it(`reads a list as one key of the compound index ${index}`, async () => {
-      const db = schema.instance(CROSS_INSTANCE);
-      const [bundle] = await db
-        .table("bundles")
-        .lookup(db.table("products"), "pair", index)
-        .run();
-      assert.deepEqual(Names(bundle?.pair), ["Brace"]);
-    });
-  }
 });

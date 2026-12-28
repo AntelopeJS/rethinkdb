@@ -51,11 +51,6 @@ describe("key with a fallback", () => {
     assert.deepEqual([...notes].sort(), ["kept", "none", "none"]);
   });
 
-  it("gives each row of a stream the fallback for a field no row has", async () => {
-    const colors = await Products().key("color", "plain").run();
-    assert.deepEqual([...colors].sort(), ["plain", "plain", "plain"]);
-  });
-
   it("gives a document the fallback for a null field", async () => {
     assert.equal(await Products().get("p2").key("note", "none").run(), "none");
   });

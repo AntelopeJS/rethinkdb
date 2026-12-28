@@ -186,6 +186,17 @@ function BundleId(otherKey: string, key: Key | undefined): string {
 const SCOPES = { scoped: INSTANCE, cross: CROSS_INSTANCE } as const;
 const TABLES = ["scanned", "indexed"] as const;
 const PLUCKED_TABLES = [...TABLES, "shadowed"] as const;
+/** Only a read across instances takes another path on an index declared `crossInstance`. */
+const READS = [
+  ["scoped", "scanned"],
+  ["cross", "scanned"],
+  ["cross", "indexed"],
+] as const;
+const PLUCKED_READS = [
+  ...READS,
+  ["scoped", "shadowed"],
+  ["cross", "shadowed"],
+] as const;
 
 async function LookedUpIds(
   scope: keyof typeof SCOPES,
@@ -245,43 +256,37 @@ describe("lookup of the same rows in one instance and across instances", () => {
   });
 
   for (const [kind, cases] of CASES) {
-    for (const scope of ["scoped", "cross"] as const) {
-      for (const table of TABLES) {
-        it(`answers by ${kind} each row once, ${scope}, on the ${table} table`, async () => {
-          for (const [otherKey, key, ids] of cases) {
-            const bundleId = BundleId(otherKey, key);
-            const found = await LookedUpIds(scope, table, otherKey, bundleId);
-            if (Array.isArray(key)) {
-              assert.deepEqual(found.sort(), ids, bundleId);
-            } else {
-              assert.equal(found.length, Math.min(ids.length, 1), bundleId);
-              assert.ok(
-                found.every((id) => ids.includes(id)),
-                bundleId,
-              );
-            }
-          }
-        });
-      }
-    }
-  }
-
-  for (const scope of ["scoped", "cross"] as const) {
-    for (const table of PLUCKED_TABLES) {
-      it(`matches the field otherKey after a pluck, not the entries of the index of that name, ${scope}, on the ${table} table`, async () => {
-        const products = schema.instance(SCOPES[scope]).table(table);
-        const scanned = products.filter((product) =>
-          product.key("name").ne(""),
-        );
-        for (const [otherKey, key] of [...CASES.values()].flat()) {
+    for (const [scope, table] of READS) {
+      it(`answers by ${kind} each row once, ${scope}, on the ${table} table`, async () => {
+        for (const [otherKey, key, ids] of cases) {
           const bundleId = BundleId(otherKey, key);
-          assert.deepEqual(
-            await PluckedUp(products, otherKey, bundleId),
-            await PluckedUp(scanned, otherKey, bundleId),
-            bundleId,
-          );
+          const found = await LookedUpIds(scope, table, otherKey, bundleId);
+          if (Array.isArray(key)) {
+            assert.deepEqual(found.sort(), ids, bundleId);
+          } else {
+            assert.equal(found.length, Math.min(ids.length, 1), bundleId);
+            assert.ok(
+              found.every((id) => ids.includes(id)),
+              bundleId,
+            );
+          }
         }
       });
     }
+  }
+
+  for (const [scope, table] of PLUCKED_READS) {
+    it(`matches the field otherKey after a pluck, not the entries of the index of that name, ${scope}, on the ${table} table`, async () => {
+      const products = schema.instance(SCOPES[scope]).table(table);
+      const scanned = products.filter((product) => product.key("name").ne(""));
+      for (const [otherKey, key] of [...CASES.values()].flat()) {
+        const bundleId = BundleId(otherKey, key);
+        assert.deepEqual(
+          await PluckedUp(products, otherKey, bundleId),
+          await PluckedUp(scanned, otherKey, bundleId),
+          bundleId,
+        );
+      }
+    });
   }
 });

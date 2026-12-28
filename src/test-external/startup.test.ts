@@ -3,9 +3,8 @@ import { r } from "rethinkdb-ts";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetOptions, type Options, SetOptions } from "../config";
+import { ERP } from "./erp";
 import { AdminConnection, CLIENT_DATABASE, WriterUrl } from "./fixture";
-
-const OWNED_DATABASES = ["erp", "__instances__"];
 
 describe("an external RethinkDB instance at startup", () => {
   it("creates no database and no registry table", async () => {
@@ -13,7 +12,7 @@ describe("an external RethinkDB instance at startup", () => {
     try {
       const databases = await r.dbList().run(connection);
       const tables = await r.db(CLIENT_DATABASE).tableList().run(connection);
-      expect(databases).to.not.include.members(OWNED_DATABASES);
+      expect(databases).to.not.include(ERP);
       expect(tables).to.not.include("__instances__");
     } finally {
       await connection.close();

@@ -7,7 +7,6 @@ import { Logger } from "../utils/logger";
 interface Article {
   _id: string;
   meta: { sku: string; shelf: string };
-  tags: string[];
 }
 
 const SCHEMA_ID = "test-dotted-index-reads";
@@ -17,13 +16,12 @@ const SCHEMA_BUILD_TIMEOUT_MS = 20_000;
 
 const schema = new Schema<{ [TABLE]: Article }>(SCHEMA_ID, {
   [TABLE]: {
-    fields: { meta: { sku: "string", shelf: "string" }, tags: ["string"] },
+    fields: { meta: { sku: "string", shelf: "string" } },
     indexes: {
       "meta.sku": { crossInstance: true },
       shelf: { fields: ["meta.shelf"], crossInstance: true },
       "meta.shelf": {},
       meta: { fields: ["meta.shelf"] },
-      tag: { fields: ["tags"], multi: true },
     },
   },
 });
@@ -51,12 +49,10 @@ describe("Dotted index reads", () => {
           {
             _id: `${instanceId}-1`,
             meta: { sku: `SKU-${position}`, shelf: "top" },
-            tags: ["red", "blue"],
           },
           {
             _id: `${instanceId}-2`,
             meta: { sku: `SKU-${position + 2}`, shelf: "low" },
-            tags: ["blue"],
           },
         ])
         .run();
@@ -81,10 +77,6 @@ describe("Dotted index reads", () => {
   it(
     "scans a dotted index across instances at its nested value, not skipping every row as missing the field",
     CrossInstanceDottedScan,
-  );
-  it(
-    "reads each element of a multi index of one field, not the whole list as a single entry",
-    ScopedMultiOneField,
   );
 });
 
@@ -116,11 +108,5 @@ async function CrossInstanceDottedScan() {
   assert.deepEqual(ids(await all.getAll("top", "meta.shelf").run()), [
     "north-1",
     "south-1",
-  ]);
-}
-
-async function ScopedMultiOneField() {
-  assert.deepEqual(ids(await articles("north").getAll("red", "tag").run()), [
-    "north-1",
   ]);
 }

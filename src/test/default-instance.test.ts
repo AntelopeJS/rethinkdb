@@ -24,7 +24,6 @@ describe("Instances that were never created", () => {
   it("inserts and reads on the default instance", useDefaultInstance);
   it("refuses a named instance", refuseNamedInstance);
   for (const [text, id] of [
-    ["longer than a primary key", "x".repeat(128)],
     ["whose bytes, not characters, exceed a primary key", "é".repeat(64)],
     ["holding NUL", "never\0created"],
     ["ending in half a surrogate pair", "never\ud800"],

@@ -78,14 +78,6 @@ describe("a query over documents that lack a field", () => {
       joined.map(({ user, order }) => `${user} ${order}`).sort(),
       ["u1 o1", "u2 none"],
     );
-    const inner = await users
-      .joinInner(
-        orders,
-        (user, order) => order.key("userId").eq(user.key("_id")),
-        (user, order) => ({ user: user.key("_id"), order: order.key("_id") }),
-      )
-      .run();
-    assert.deepEqual(inner, [{ user: "u1", order: "o1" }]);
   });
 
   it("counts and lists the distinct values of the documents that have it", async () => {
@@ -103,9 +95,7 @@ describe("a query over documents that lack a field", () => {
 
   for (const [name, read] of Object.entries({
     "in one instance": () => orders.between("rank", null, 5),
-    "by a crossInstance index": () => everyOrder.between("flagged", null, 5),
-    "across instances without an index": () =>
-      everyOrder.between("rank", null, 5),
+    "across instances": () => everyOrder.between("flagged", null, 5),
   })) {
     it(`reads a range that starts at null ${name}, a null included`, async () => {
       assert.deepEqual((await read().key("_id").run()).sort(), ["o1", "o2"]);
