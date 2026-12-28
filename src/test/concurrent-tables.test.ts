@@ -1,5 +1,7 @@
+import { mock } from "node:test";
 import assert from "node:assert/strict";
 import { r } from "rethinkdb-ts";
+import { MasterConnectionPool } from "rethinkdb-ts/lib/connection/master-pool";
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import type { SchemaDefinition } from "@antelopejs/interface-database";
@@ -23,6 +25,13 @@ const DEFINITION: SchemaDefinition = {
   items: { fields: { status: "string" }, indexes: { status: {} } },
   labels: { fields: { tag: "string" }, indexes: {} },
 };
+type Queue = MasterConnectionPool["queue"];
+interface QueryQueue {
+  queue: (
+    this: MasterConnectionPool,
+    ...query: Parameters<Queue>
+  ) => ReturnType<Queue>;
+}
 const ONE_TABLE_PER_NAME = ["__instances__", "items", "labels"];
 
 async function dropDatabase() {
@@ -82,6 +91,34 @@ describe("the first boot of a schema", () => {
       );
       assert.deepEqual(await tableConfigNames(), ONE_TABLE_PER_NAME);
     }
+  });
+
+  it("reads the tables again when a connection does not show the new database yet", async () => {
+    const pool: QueryQueue = MasterConnectionPool.prototype;
+    const { queue } = pool;
+    const unseen: TermJson = [TermType.DB, [`${SCHEMA_ID}-unseen`]];
+    let hidden = 2;
+    mock.method(
+      pool,
+      "queue",
+      function (
+        this: MasterConnectionPool,
+        ...[term, options]: Parameters<Queue>
+      ) {
+        const isHidden =
+          Array.isArray(term) && term[0] === TermType.TABLE_LIST && hidden > 0;
+        hidden -= isHidden ? 1 : 0;
+        const sent = isHidden ? [TermType.TABLE_LIST, [unseen]] : term;
+        return queue.call(this, sent, options);
+      },
+    );
+    try {
+      await InitializeSchemaDatabase(SCHEMA_ID, DEFINITION);
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(hidden, 0);
+    assert.deepEqual(await tableConfigNames(), ONE_TABLE_PER_NAME);
   });
 
   it("creates the tables with an account that may not write table_config", async () => {
