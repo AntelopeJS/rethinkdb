@@ -220,7 +220,7 @@ function Split(
           `is read-only: a ${descriptor.kind} value comes back altered by a read, so it is never written`,
         ]);
       }
-    } else if (!(mode === "insert" && field === undefined)) {
+    } else if (field !== undefined) {
       const written = Written(descriptor, field);
       if (written === undefined) {
         failures.push([name, `expects a ${descriptor.kind}`]);
@@ -235,7 +235,10 @@ function Split(
         (descriptor) =>
           SCALAR_KINDS.has(descriptor.kind) &&
           descriptor.field !== table.primaryKey &&
-          !Object.prototype.hasOwnProperty.call(value, descriptor.field),
+          !(
+            Object.hasOwn(value, descriptor.field) &&
+            value[descriptor.field] !== undefined
+          ),
       )
       .map((descriptor) => descriptor.field);
   }
