@@ -3,6 +3,7 @@ import {
   type Connection,
   type RConnectionOptions,
   type RPoolConnectionOptions,
+  type RServerConnectionOptions,
   type RunOptions,
   r,
 } from "rethinkdb-ts";
@@ -25,10 +26,43 @@ let connection:
     }
   | undefined;
 
+/** The ways connection options name their servers; the driver's own type reads them as `any`. */
+interface NamedServers {
+  host?: string;
+  port?: number;
+  server?: RServerConnectionOptions;
+  servers?: RServerConnectionOptions[];
+}
+
+function NoDelay(server: RServerConnectionOptions): RServerConnectionOptions {
+  return { noDelay: true, ...server };
+}
+
+/**
+ * The same options with `noDelay` on every server that does not set it, so a query is sent at once
+ * while another runs on its connection. The driver reads it only inside `server` or `servers`.
+ */
+function WithNoDelay(options: RPoolConnectionOptions): RPoolConnectionOptions {
+  const named: NamedServers = options;
+  if (!named.server && !named.servers) {
+    return {
+      ...options,
+      host: undefined,
+      port: undefined,
+      server: NoDelay({ host: named.host, port: named.port }),
+    };
+  }
+  return {
+    ...options,
+    ...(named.server && { server: NoDelay(named.server) }),
+    ...(named.servers && { servers: named.servers.map(NoDelay) }),
+  };
+}
+
 async function OpenConnection(
   options: RConnectionOptions,
 ): Promise<RethinkDBConnection> {
-  const opened = await r.connect(options);
+  const opened = await r.connect(WithNoDelay(options));
   assert(
     opened instanceof RethinkDBConnection,
     "r.connect answered no RethinkDBConnection",
@@ -39,7 +73,7 @@ async function OpenConnection(
 async function OpenPool(
   options: RPoolConnectionOptions,
 ): Promise<MasterConnectionPool> {
-  const opened = await r.connectPool(options);
+  const opened = await r.connectPool(WithNoDelay(options));
   assert(
     opened instanceof MasterConnectionPool,
     "r.connectPool answered no MasterConnectionPool",
