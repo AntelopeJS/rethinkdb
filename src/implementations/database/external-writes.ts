@@ -16,7 +16,13 @@ import type {
   FieldDescriptor,
   KeyClass,
 } from "./external-descriptor";
-import { Func, KeyDataTerm, KeyValue, ReadField } from "./external-read";
+import {
+  Func,
+  KeyDataTerm,
+  KeyValue,
+  ReadField,
+  TimeOf,
+} from "./external-read";
 import {
   allocateArgNumber,
   IsList,
@@ -72,14 +78,6 @@ function Text(value: WriteValue | TermJson): string | undefined {
     return undefined;
   }
   return String(value);
-}
-
-function TimeOf(date: Date): TermJson {
-  return {
-    $reql_type$: "TIME",
-    epoch_time: date.getTime() / 1000,
-    timezone: "+00:00",
-  };
 }
 
 /** A value as its declared kind writes it, or undefined when it is not of that kind. */

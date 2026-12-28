@@ -24,6 +24,7 @@ import {
 
 /** A number as the server or JavaScript prints it, one far from 1 with an exponent. */
 const NUMBER_TEXT = /^-?(0|[1-9]\d*)(\.\d+)?(e[+-]?\d+)?$/;
+const TIMEZONE = /^[+-]\d{2}:\d{2}$/;
 const ID_FIELD = "_id";
 const ARRAY_TYPE = "ARRAY";
 /** The stages the server answers for values of any type. */
@@ -312,13 +313,43 @@ function IsKeyData(value: unknown): value is KeyData {
  * a term of its own; undefined for anything a key cannot hold.
  */
 export function KeyDataTerm(value: KeyData): TermJson | undefined {
+  if (value instanceof Date) {
+    return TimeOf(value);
+  }
   if (Array.isArray(value)) {
     const elements = value.map(KeyDataTerm);
     return elements.every((element) => element !== undefined)
       ? [TermType.MAKE_ARRAY, elements]
       : undefined;
   }
-  return IsText(value) || IsNumber(value) ? value : undefined;
+  if (IsText(value) || IsNumber(value) || value === true || value === false) {
+    return value;
+  }
+  return RenderedTime(value);
+}
+
+/** A date as the server stores it, in UTC. */
+export function TimeOf(date: Date): TermJson {
+  return {
+    $reql_type$: "TIME",
+    epoch_time: date.getTime() / 1000,
+    timezone: "+00:00",
+  };
+}
+
+/** The time a rendered key holds: an object of exactly the three members the server writes, each of its type. */
+function RenderedTime(value: KeyData): TermJson | undefined {
+  const isTime =
+    IsObject(value) &&
+    Object.keys(value).length === 3 &&
+    "$reql_type$" in value &&
+    value.$reql_type$ === "TIME" &&
+    "epoch_time" in value &&
+    IsNumber(value.epoch_time) &&
+    "timezone" in value &&
+    IsText(value.timezone) &&
+    TIMEZONE.test(value.timezone);
+  return isTime ? { ...value } : undefined;
 }
 
 function ParseArrayKey(text: string): TermJson {
