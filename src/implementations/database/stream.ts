@@ -16,6 +16,7 @@ import { FiltersBeforeSort } from "./sort-filters";
 import {
   allocateArgNumber,
   type DecodingContext,
+  IsListTerm,
   IsTableTerm,
   LookupKeys,
   type QueryStage,
@@ -260,7 +261,7 @@ function handleLookup(
   const row: TermJson = [TermType.VAR, [mapArgId]];
   const localField: TermJson = [
     TermType.DEFAULT,
-    [[TermType.BRACKET, [row, localKey]], ""],
+    [[TermType.BRACKET, [row, localKey]], null],
   ];
 
   const lookupResult =
@@ -270,11 +271,12 @@ function handleLookup(
     buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
   const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
 
-  const isArray: TermJson = [TermType.TYPE_OF, [localField]];
   const branchResult: TermJson = [
     TermType.BRANCH,
     [
-      [TermType.EQ, [isArray, "ARRAY"]],
+      [TermType.EQ, [localField, null]],
+      null,
+      IsListTerm(localField),
       coerced,
       [TermType.DEFAULT, [[TermType.NTH, [lookupResult, 0]], null]],
     ],
