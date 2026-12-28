@@ -28,7 +28,9 @@ function seed(name: "first" | "second", from: number, to: number) {
     tenant_id: "",
     pad: "x".repeat(300),
   }));
-  return RunQuery(r.db(SCHEMA_ID).table(name).insert(rows));
+  return RunQuery(
+    r.db(SCHEMA_ID).table(name).insert(rows, { durability: "soft" }),
+  );
 }
 
 describe("union", function () {

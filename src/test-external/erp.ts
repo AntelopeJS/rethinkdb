@@ -7,7 +7,8 @@ import {
 import { WaitForSchemaReady } from "../implementations/database/schema";
 import { AdminConnection, CLIENT_DATABASE } from "./fixture";
 
-const ERP = "erp";
+/** The id of the schema `RegisterErp` declares, which an owned instance would name a database after. */
+export const ERP = "erp";
 
 /** The fixture declared as a generator writes it: native names, the key field and `_id` per keyed table. */
 const ERP_DEFINITION: SchemaDefinition = {

@@ -187,10 +187,10 @@ describe("lookup into a table scoped to one instance", () => {
     ["tags", "a single sku", 6],
     ["tags", "a list of tags", 12],
   ] as const) {
-    const isOwnField = field === "_id" || field === "sku";
+    const isPlucked = name === "a list of ids" || name === "a list of skus";
     for (const [kind, lookUp] of [
       ["documents", LookedUp] as const,
-      ...(isOwnField ? [["plucked documents", PluckedUp] as const] : []),
+      ...(isPlucked ? [["plucked documents", PluckedUp] as const] : []),
     ]) {
       it(`reads the ${kind} ${field} matches for ${name}, not the whole instance`, async () => {
         const start = await DocumentsRead();

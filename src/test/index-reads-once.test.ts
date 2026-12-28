@@ -39,11 +39,14 @@ function post(_id: string, ...tags: string[]): Post {
   return { _id, shelf: "top", tags, topics: tags, reads: 0 };
 }
 
+/** Only a read across instances tells an index declared `crossInstance`, as `tags` is, from another. */
 const SCOPES = {
-  "one instance": () => posts(),
-  "every instance": () => posts(CROSS_INSTANCE),
-};
-const INDEXES = ["tags", "topics"] as const;
+  "one instance": { read: () => posts(), indexes: ["tags"] },
+  "every instance": {
+    read: () => posts(CROSS_INSTANCE),
+    indexes: ["tags", "topics"],
+  },
+} as const;
 
 describe("Rows read by several entries of an index", () => {
   beforeEach(async () => {
@@ -58,8 +61,8 @@ describe("Rows read by several entries of an index", () => {
     await posts().delete().run();
   });
 
-  for (const [scope, read] of Object.entries(SCOPES)) {
-    for (const index of INDEXES) {
+  for (const [scope, { read, indexes }] of Object.entries(SCOPES)) {
+    for (const index of indexes) {
       it(`getAll over ${scope} by ${index} answers a row two keys match once`, async () => {
         const ids = await read().getAll(["a", "b"], index).key("_id").run();
         assert.deepEqual(ids.sort(), ["p1", "p2"]);

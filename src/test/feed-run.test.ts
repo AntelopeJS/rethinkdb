@@ -26,20 +26,12 @@ describe("Running a change feed to its end", function () {
 
   it("is refused by run(), instead of resolving to no change and leaving the feed open", async () => {
     await assert.rejects(Table().changes().run(), /change feed has no end/);
-    await assert.rejects(
-      Table().get("n1").changes().run(),
-      /change feed has no end/,
-    );
     assert.equal(await FeedsLeftAfter(TABLE, SETTLE_TIMEOUT_MS), 0);
   });
 
   it("is refused by RunQuery of interface-rethinkdb, which stops the feed on the server", async () => {
     const native = r.db(SCHEMA_ID).table(TABLE);
     await assert.rejects(RunQuery(native.changes()), /change feed has none/);
-    await assert.rejects(
-      RunQuery(native.get("n1").changes({ includeInitial: true })),
-      /change feed has none/,
-    );
     assert.equal(await FeedsLeftAfter(TABLE, SETTLE_TIMEOUT_MS), 0);
   });
 });

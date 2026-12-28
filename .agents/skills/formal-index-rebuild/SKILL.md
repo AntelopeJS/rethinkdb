@@ -13,7 +13,7 @@ When a table holds an index whose stored function differs from its declaration, 
 pnpm run test:formal
 ```
 
-It needs `pnpm install` done (the runner comes from `@antelopejs/tooling-configs/formal`) and Java 11 or later from `$JAVA`, else `java` on PATH, else the `eclipse-temurin:21-jre` Docker image (set `TLC_DOCKER_PREFIX` to name the containers). The first run downloads TLC 1.7.4 into `~/.cache/antelopejs-formal` (or `$XDG_CACHE_HOME/antelopejs-formal`) and checks its SHA-256. A run takes about 10 s and explores 353,004 states in the largest configuration. `pnpm test` and so `pnpm run checks` run it, and `antelopejs-verify formal` runs it for a diff that touches the covered code.
+It needs `pnpm install` done (the runner comes from `@antelopejs/tooling-configs/formal`) and Java 11 or later from `$JAVA`, else `java` on PATH, else the `eclipse-temurin:21-jre` Docker image (set `TLC_DOCKER_PREFIX` to name the containers). The first run downloads TLC 1.7.4 into `~/.cache/antelopejs-formal` (or `$XDG_CACHE_HOME/antelopejs-formal`) and checks its SHA-256. A run takes about 10 s and explores 353,004 states in the largest configuration. The `Formal` job of CI runs it, not `pnpm test`, and `antelopejs-verify formal` runs it for a diff that touches the covered code.
 
 - Exit 0 means every rule that held still holds and each finding still breaks with its recorded counterexample length.
 - Exit 1 means a rule changed. `BROKEN` names a rule that held and now breaks. `CHANGED` names a finding whose shortest counterexample changed length, or an anchor (below) that no longer matches. `HOLDS` names a finding that no longer breaks.

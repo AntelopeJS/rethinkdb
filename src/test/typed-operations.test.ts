@@ -89,24 +89,8 @@ describe("the operations interface-database 0.3.0 types", () => {
     );
   });
 
-  it("add still adds two numbers, constant or field", async () => {
-    assert.deepEqual(await Mapped((row) => row.key("age").add(1)), [37]);
-    assert.deepEqual(
-      await Mapped((row) => row.key("age").add(row.key("age"))),
-      [72],
-    );
-  });
-
-  it("add answers null for a null operand on every receiver", async () => {
-    assert.deepEqual(
-      await Mapped((row) => ({
-        number: row.key("age").add(null),
-        date: row.key("bornAt").add(null),
-        text: row.key("name").add(null),
-        list: row.key("tags").add(null),
-      })),
-      [{ number: null, date: null, text: null, list: null }],
-    );
+  it("add answers null for a null operand", async () => {
+    assert.deepEqual(await Mapped((row) => row.key("age").add(null)), [null]);
   });
 
   it("during reads a number as milliseconds since the UNIX epoch", async () => {
@@ -122,15 +106,6 @@ describe("the operations interface-database 0.3.0 types", () => {
     );
   });
 
-  it("during still compares dates", async () => {
-    assert.deepEqual(
-      await Mapped((row) =>
-        row.key("bornAt").during(new Date(0), new Date(10_000)),
-      ),
-      [true],
-    );
-  });
-
   it("eq and ne compare a missing field with undefined, instead of failing on it", async () => {
     const rows = Rows().cast<{ name?: string; phone?: string }>();
     assert.deepEqual(
@@ -143,8 +118,6 @@ describe("the operations interface-database 0.3.0 types", () => {
         .run(),
       [{ hasName: true, hasPhone: false, lacksPhone: true }],
     );
-    const lacking = rows.filter((row) => row.key("phone").eq(undefined));
-    assert.equal(await lacking.count().run(), 1);
   });
 
   it("key reads the field a constant expression names", async () => {

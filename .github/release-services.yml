@@ -3,6 +3,7 @@ services:
     image: rethinkdb:2.4
     ports:
       - 28015:28015
+    tmpfs: /data
     healthcheck:
       test: ["CMD", "bash", "-c", ": > /dev/tcp/127.0.0.1/28015"]
       interval: 2s

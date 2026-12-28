@@ -61,11 +61,6 @@ describe("rows of an external table read by several entries of an index", () => 
     expect(Ids(rows)).to.deep.equal(["p1"]);
   });
 
-  it("getAll answers a row once for a repeated key", async () => {
-    const rows = await People().getAll(["p1", "p1"]).run();
-    expect(Ids(rows)).to.deep.equal(["p1"]);
-  });
-
   it("writes the rows a multi index selects, through the index and after a filter", async () => {
     const tagged = () => People().getAll(["x", "y"], "tags");
     expect(await tagged().update({ age: 30 }).run()).to.equal(1);

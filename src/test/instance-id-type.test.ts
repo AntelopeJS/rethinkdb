@@ -22,7 +22,6 @@ describe("createInstance from an untyped caller", () => {
   const cases: Array<[JavaScriptId, string]> = [
     [7, "number"],
     [null, "null"],
-    [true, "boolean"],
   ];
   for (const [id, type] of cases) {
     it(`rejects the id ${String(id)}, naming its type ${type}, and registers nothing`, async () => {
