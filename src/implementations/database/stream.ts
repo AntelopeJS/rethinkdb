@@ -6,13 +6,13 @@ import {
   buildGroupKey,
   buildIndexScanValues,
   type DeclaredIndex,
-  warnUnindexedCrossInstance,
 } from "./indexes";
 import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
-import { InKeyOrder } from "./key-order";
+import { handleOrderBy } from "./order-by";
 import {
   allocateArgNumber,
   type DecodingContext,
+  IsTableTerm,
   LookupKeys,
   type QueryStage,
   ReadPath,
@@ -23,11 +23,16 @@ export type StreamTable = Pick<DeclaredIndex, "schemaId" | "tableName"> & {
   isWritten: boolean;
 };
 
+/** The table a stage reads, and whether a change feed follows the stages of its query. */
+interface StageTable extends StreamTable {
+  isFeed: boolean;
+}
+
 type StreamStageHandler = (
   prev: TermJson,
   stage: QueryStage,
   context: DecodingContext,
-  table: StreamTable,
+  table: StageTable,
   singleElement: boolean,
 ) => TermJson;
 
@@ -66,6 +71,7 @@ export function applyStreamStages(
   let term = prev;
   let isChangeStream = false;
   let singleElement = initialSingleElement;
+  const isFeed = stages.some(({ stage }) => stage === "changes");
 
   for (const stage of stages) {
     if (stage.stage === "changes") {
@@ -82,7 +88,7 @@ export function applyStreamStages(
     if (!handler) {
       throw new Error(`Unimplemented stream stage: ${stage.stage}`);
     }
-    term = handler(term, stage, context, table, singleElement);
+    term = handler(term, stage, context, { ...table, isFeed }, singleElement);
   }
 
   return { term, isChangeStream, singleElement };
@@ -374,74 +380,6 @@ function handleGroup(
   return [TermType.MAP, [ungrouped, mapperFunc]];
 }
 
-function isTableTerm(term: TermJson): boolean {
-  return Array.isArray(term) && term[0] === TermType.TABLE;
-}
-
-function buildIndexedOrderBy(
-  tableTerm: TermJson,
-  indexName: string,
-  isDescending: boolean,
-): TermJson {
-  const indexValue: TermJson = isDescending
-    ? [TermType.DESC, [indexName]]
-    : indexName;
-  return [TermType.ORDER_BY, [tableTerm], { index: indexValue }];
-}
-
-function buildNonIndexedOrderBy(
-  prev: TermJson,
-  indexName: string,
-  schemaId: string,
-  tableName: string,
-  isDescending: boolean,
-): TermJson {
-  const index = GetIndex(schemaId, tableName, indexName);
-  const direction = isDescending ? TermType.DESC : TermType.ASC;
-  const indexFields = index.fields ?? [indexName];
-  const fields = indexFields.map((field) => [
-    direction,
-    [field.includes(".") ? rowFunction((row) => ReadPath(row, field)) : field],
-  ]);
-
-  if (fields.length === 1) {
-    return [TermType.ORDER_BY, [prev, fields[0]]];
-  }
-  return [TermType.ORDER_BY, [prev, ...fields]];
-}
-
-/**
- * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
- * one holds a document once per element.
- * A scoped orderBy stays unindexed: an index would drop documents missing the
- * field.
- */
-function handleOrderBy(
-  prev: TermJson,
-  stage: QueryStage,
-  _context: DecodingContext,
-  { schemaId, tableName, isWritten }: StreamTable,
-): TermJson {
-  const { options } = StageNamed(stage, "orderBy");
-  const indexName = options.index;
-  const isDescending = options.direction === "desc";
-
-  const definition = FindIndex(schemaId, tableName, indexName);
-  if (definition && !definition.multi && isTableTerm(prev)) {
-    if (definition.crossInstance) {
-      return buildIndexedOrderBy(prev, indexName, isDescending);
-    }
-    warnUnindexedCrossInstance({ schemaId, tableName, indexName, definition });
-  }
-  return buildNonIndexedOrderBy(
-    isWritten ? prev : InKeyOrder(prev),
-    indexName,
-    schemaId,
-    tableName,
-    isDescending,
-  );
-}
-
 function handleSlice(
   prev: TermJson,
   stage: QueryStage,
@@ -490,7 +428,7 @@ function buildFieldDistinct(
   schemaId: string,
   tableName: string,
 ): TermJson {
-  if (!isTableTerm(prev)) {
+  if (!IsTableTerm(prev)) {
     return buildMappedDistinct(prev, field);
   }
   if (HasCrossInstanceIndex(schemaId, tableName, field)) {
