@@ -45,6 +45,13 @@ describe("an external table keyed by numbers", () => {
     }
   });
 
+  it("filters on the text of a key, not on the stored number", async () => {
+    const rows = await Rows()
+      .filter((row) => row.key("_id").eq("1"))
+      .run();
+    expect(rows).to.deep.equal([{ _id: "1", label: "seeded" }]);
+  });
+
   it("writes every row a filter selects, not only those whose key prints without an exponent", async () => {
     const updated = await Rows()
       .filter((row) => row.key("label").eq("seeded"))
