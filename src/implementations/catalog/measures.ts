@@ -1,8 +1,15 @@
 import type {
   Measure,
+  MeasureError,
+  MeasureTimeout,
   SampleInfo,
 } from "@antelopejs/interface-database-catalog";
-import { type Connection, r, type RStream } from "rethinkdb-ts";
+import {
+  type Connection,
+  r,
+  type RStream,
+  type RunOptions,
+} from "rethinkdb-ts";
 
 import { DirectConnection } from "../../connection";
 import { Table } from "../database/external-probe";
@@ -14,6 +21,8 @@ const SAMPLE_POINTS = 50;
 const ROWS_PER_POINT = 1000;
 const PERCENT = 100;
 const HEX = 16;
+/** The most groups or distinct values one measure holds: the server refuses more than 100,000 unless told. */
+const ARRAY_LIMIT = 1_000_000;
 const UUID_DIGITS = 32;
 
 let measureTimeoutMs = DEFAULT_MEASURE_TIMEOUT_MS;
@@ -40,7 +49,7 @@ export interface Source {
 
 /** A query a measure runs, as the query builder gives it. */
 interface Runnable<T> {
-  run(connection: Connection): Promise<T>;
+  run(connection: Connection, options: RunOptions): Promise<T>;
 }
 
 const TIMEOUT = new Error("the measure ran out of time");
@@ -126,7 +135,10 @@ async function Bounded<T>(
   try {
     return {
       status: "ok",
-      value: await Promise.race([query.run(connection), expired]),
+      value: await Promise.race([
+        query.run(connection, { arrayLimit: ARRAY_LIMIT }),
+        expired,
+      ]),
     };
   } catch (error) {
     if (error === TIMEOUT) {
@@ -144,6 +156,11 @@ async function Bounded<T>(
 
 export function ValueOf<T>(measured: Measure<T> | undefined): T | undefined {
   return measured?.status === "ok" ? measured.value : undefined;
+}
+
+/** Why a measure has no value: `timeout`, or the code of its error. */
+export function Failure(measured: MeasureTimeout | MeasureError): string {
+  return measured.status === "timeout" ? "timeout" : measured.code;
 }
 
 export function Mapped<T, R>(

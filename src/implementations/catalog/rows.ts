@@ -7,8 +7,11 @@ import {
 } from "@antelopejs/interface-database-catalog";
 
 import { Locate, SelectColumns } from "./locate";
-import { Measured } from "./measures";
+import { Failure, Measured } from "./measures";
 import { type RowValue, TextOf } from "./text";
+
+/** The first half of a surrogate pair whose second half a cut removed. */
+const HALF_CHARACTER = /[\uD800-\uDBFF]$/;
 
 interface SampledRow {
   [field: string]: RowValue | Buffer;
@@ -28,12 +31,15 @@ function Sampled(value: RowValue | Buffer): SampledValue {
     return { bytes: value.length };
   }
   const text = TextOf(value);
-  return text === undefined
-    ? null
-    : {
-        text: text.slice(0, SAMPLE_TEXT_LENGTH),
-        truncated: text.length > SAMPLE_TEXT_LENGTH,
-      };
+  if (text === undefined) {
+    return null;
+  }
+  return text.length > SAMPLE_TEXT_LENGTH
+    ? {
+        text: text.slice(0, SAMPLE_TEXT_LENGTH).replace(HALF_CHARACTER, ""),
+        truncated: true,
+      }
+    : { text, truncated: false };
 }
 
 /**
@@ -51,7 +57,7 @@ export async function SampleTableRows(
   const measured = await Measured<SampledRow[]>(located.source.head(limit));
   if (measured.status !== "ok") {
     throw new Error(
-      `The sample of '${request.relation}' did not finish: ${measured.status === "timeout" ? "timeout" : measured.code}`,
+      `The sample of '${request.relation}' did not finish: ${Failure(measured)}`,
     );
   }
   return {
