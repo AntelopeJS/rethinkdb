@@ -13,6 +13,7 @@ import { DecodeFunction, DecodeOperand, DecodeValue } from "./expression";
 import { SortInstance } from "./instance-sort";
 import { InKeyOrder } from "./key-order";
 import { PluckedLookup } from "./plucked-lookup";
+import { FiltersBeforeSort } from "./sort-filters";
 import {
   allocateArgNumber,
   type DecodingContext,
@@ -35,6 +36,7 @@ type StreamStageHandler = (
 ) => TermJson;
 
 const STREAM_STAGE_MAP = new Map<string, StreamStageHandler>([
+  ["arg", (prev) => prev],
   ["changes", handleChanges],
   ["key", handleKey],
   ["default", handleDefault],
@@ -46,7 +48,6 @@ const STREAM_STAGE_MAP = new Map<string, StreamStageHandler>([
   ["join", handleJoin],
   ["lookup", handleLookup],
   ["group", handleGroup],
-  ["orderBy", handleOrderBy],
   ["slice", handleSlice],
   ["nth", handleNth],
   ["count", handleCount],
@@ -82,6 +83,10 @@ export function applyStreamStages(
     }
     if (stage.stage === "map" && singleElement) {
       term = handleMapSingle(term, stage, context);
+      continue;
+    }
+    if (stage.stage === "orderBy") {
+      term = handleOrderBy(term, stage, context, table, stages);
       continue;
     }
     const handler = STREAM_STAGE_MAP.get(stage.stage);
@@ -208,7 +213,7 @@ function handleUnion(
   context: DecodingContext,
 ): TermJson {
   const rightStages = buildRightStages(StageNamed(stage, "union"));
-  const rightTerm = context.subQuery(rightStages).buildTerm();
+  const rightTerm = context.unionSide(rightStages).buildTerm();
   return [TermType.UNION, [prev, rightTerm]];
 }
 
@@ -345,13 +350,8 @@ function handleGroup(
   const oldArgs0 = context.args[argNumbers[0]];
   const oldArgs1 = context.args[argNumbers[1]];
 
-  context.args[argNumbers[0]] = (subQuery: QueryStage[]) => {
-    if (subQuery.length <= 1) {
-      return reductionAccess;
-    }
-    return applyStreamStages(reductionAccess, subQuery.slice(1), context, table)
-      .term;
-  };
+  context.args[argNumbers[0]] = (subQuery: QueryStage[]) =>
+    applyStreamStages(reductionAccess, subQuery, context, table).term;
   context.args[argNumbers[1]] = () => groupAccess;
 
   const body = DecodeOperand(func.args[1], context);
@@ -407,6 +407,8 @@ function buildNonIndexedOrderBy(
 }
 
 /**
+ * Chooses the index on the bare table, before a read sorted in memory runs the filters of
+ * {@link FiltersBeforeSort}.
  * Orders by an index only when it is a `crossInstance` index on a table term, and not `multi`: that
  * one holds a document once per element.
  * A scoped orderBy that reaches this handler stays unindexed: an index would drop documents missing
@@ -414,11 +416,12 @@ function buildNonIndexedOrderBy(
  */
 function handleOrderBy(
   prev: TermJson,
-  stage: QueryStage,
-  _context: DecodingContext,
+  stage: QueryStage<"orderBy">,
+  context: DecodingContext,
   { schemaId, tableName, isWritten }: StreamTable,
+  stages: QueryStage[],
 ): TermJson {
-  const { options } = StageNamed(stage, "orderBy");
+  const { options } = stage;
   const indexName = options.index;
   const isDescending = options.direction === "desc";
 
@@ -429,8 +432,14 @@ function handleOrderBy(
     }
     warnUnindexedCrossInstance({ schemaId, tableName, indexName, definition });
   }
+  const filters =
+    isWritten || context.isUnionSide ? [] : FiltersBeforeSort(stages, stage);
+  const rows = filters.reduce(
+    (term, filter) => handleFilter(term, filter, context),
+    prev,
+  );
   return buildNonIndexedOrderBy(
-    isWritten ? prev : InKeyOrder(prev),
+    isWritten ? prev : InKeyOrder(rows),
     indexName,
     schemaId,
     tableName,
