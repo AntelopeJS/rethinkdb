@@ -48,7 +48,7 @@ fields of the first 1000 rows. A failure here fails the registration of the sche
 on that schema fails with the same message. Registration fails on:
 
 - a declared table that the database does not have
-- `_id` declared on a table whose primary keys have more than one type (see below)
+- `_id` declared on a table that the module reads without `_id` (see below)
 - a field type that the module does not know
 
 Registration accepts two cases with a warning. The first is a field where some sampled values have
@@ -68,8 +68,8 @@ module never parses strings.
 | array (compound key) | its JSON text  | the parsed array |
 
 A key that does not parse as the type of the table, such as `"[bad"` for an array key, matches
-nothing, and `get` answers not found. The module reads a table whose primary keys have more than
-one type without `_id`. Queries, counts, and aggregations work on that table. `get`, `getAll` by
+nothing, and `get` answers not found. The module reads a table without `_id` when its primary keys
+have more than one type, or one type that the table above does not list, such as a date. Queries, counts, and aggregations work on that table. `get`, `getAll` by
 `_id`, and writes are refused.
 
 `get`, `getAll`, and `between` by `_id` or by a declared index read the primary index of the table,
@@ -109,12 +109,12 @@ the work itself with an index or a smaller range.
   and written back whole changes nothing and answers 0. A field that a read answered as null keeps
   its stored value, or stays absent.
 - `replace` removes the declared scalar fields it leaves out. Undeclared fields always stay.
-- A duplicate key raises the `DuplicateKeyError` of the interface, which quotes no row. A write
-  that the account may not make raises an error of kind `forbidden`.
+- A duplicate key raises the `DuplicateKeyError` of the interface, whose `index` is `"_id"`. It
+  quotes no row. A write that the account may not make raises an error of kind `forbidden`.
 
 ## What is refused
 
-- writes to a table whose keys have more than one type, and `atomicMutation`
+- writes to a table that the module reads without `_id`, and `atomicMutation`
 - `update` with an expression mapper (`update(row => …)`)
 - `changes()`
 - a named instance, `createInstance`, and `destroyInstance` (`listInstances` answers an empty list)

@@ -1,8 +1,4 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
-import {
-  DuplicateKeyError,
-  IsDuplicateKeyError,
-} from "@antelopejs/interface-database";
 import type {
   WriteDocument,
   WriteValue,
@@ -118,7 +114,7 @@ function Invalid(
 function RequireKey(table: ExternalTable): KeyClass {
   if (!table.key) {
     throw new Error(
-      `Table ${table.table} has primary keys of more than one type, so its rows cannot be written: it is read-only through this instance`,
+      `The rows of table ${table.table} cannot be written, since ${table.keyless}: it is read-only through this instance`,
     );
   }
   return table.key;
@@ -407,11 +403,7 @@ async function Insert(
     TermType.INSERT,
     [TableTerm(database, table), [TermType.MAKE_ARRAY, documents]],
     options,
-  ]).catch((error: unknown) => {
-    throw IsDuplicateKeyError(error)
-      ? new DuplicateKeyError(table.primaryKey, [table.primaryKey])
-      : error;
-  });
+  ]);
   const generated: TermJson[] = IsWriteResult(result)
     ? [...(result.generated_keys ?? [])]
     : [];

@@ -28,13 +28,14 @@ export interface FieldDescriptor {
 
 /**
  * What a declared table of an external instance reads: the table of the configured database under
- * the table's own name. No `key` means its primary keys span more than one type, and its rows
- * answer no `_id`.
+ * the table's own name. No `key` means its primary keys are of a type `_id` does not render, or of
+ * several types, as `keyless` says, and its rows answer no `_id`.
  */
 export interface ExternalTable {
   table: string;
   primaryKey: string;
   key?: KeyClass;
+  keyless?: string;
   /** Whether an insert without a key lets the server generate a uuid. */
   generatesKeys: boolean;
   /** The secondary indexes that read plain fields, by name, with those fields. */
@@ -173,10 +174,15 @@ export function KeyOf(facts: Pick<TableFacts, "ends">): KeyFinding {
   }
   const [first, last] = facts.ends;
   const key = KEY_CLASSES.get(first);
-  return key && first === last
+  if (first !== last) {
+    return {
+      reason: `its primary keys range from ${first} to ${last}, more than one type`,
+    };
+  }
+  return key
     ? { key }
     : {
-        reason: `its primary keys range from ${first} to ${last}, more than one type`,
+        reason: `its primary keys are of type ${first}, and an _id is read only from text, a number or a list`,
       };
 }
 
@@ -244,6 +250,7 @@ export function DescribeTable(
       table: facts.name,
       primaryKey: facts.primaryKey,
       key: finding.key,
+      keyless: finding.reason,
       generatesKeys: finding.key === "string" && facts.uuidKeys,
       indexes: Object.fromEntries(
         facts.indexes
