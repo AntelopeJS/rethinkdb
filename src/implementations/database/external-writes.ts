@@ -24,6 +24,7 @@ import {
   KeyDataTerm,
   KeyValue,
   ReadField,
+  TimeOf,
 } from "./external-read";
 import {
   allocateArgNumber,
@@ -80,14 +81,6 @@ function Text(value: WriteValue | TermJson): string | undefined {
     return undefined;
   }
   return String(value);
-}
-
-function TimeOf(date: Date): TermJson {
-  return {
-    $reql_type$: "TIME",
-    epoch_time: date.getTime() / 1000,
-    timezone: "+00:00",
-  };
 }
 
 /** A value as its declared kind writes it, or undefined when it is not of that kind. */
