@@ -1,7 +1,17 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
-import { allocateArgNumber, IsList, IsNumber, IsObject, IsText } from "./utils";
+import { DecodeFunction } from "./expression";
+import {
+  allocateArgNumber,
+  type DecodingContext,
+  IsList,
+  IsNumber,
+  IsObject,
+  IsTermJson,
+  IsText,
+  type QueryStage,
+} from "./utils";
 import {
   type DeclaredKind,
   type ExternalTable,
@@ -77,7 +87,7 @@ const KEY_RENDERINGS: Record<KeyClass, (key: TermJson) => TermJson> = {
  * The row a declaration reads, from a stored row: `_id` rendered from the primary key, each
  * declared field as its kind or null, and every undeclared field dropped.
  */
-function NormalizedRow(table: ExternalTable, row: TermJson): TermJson {
+function NormalizedRow(table: ExternalTable, row: TermJson) {
   const normalized: Record<string, TermJson> = {};
   if (table.key) {
     normalized[ID_FIELD] = KEY_RENDERINGS[table.key]([
@@ -113,6 +123,77 @@ export function Normalized(
   ];
 }
 
+function IsVar(term: TermJson, argId: number): boolean {
+  return (
+    IsList(term) &&
+    term[0] === TermType.VAR &&
+    IsList(term[1]) &&
+    term[1][0] === argId
+  );
+}
+
+/** Whether `term` uses the row bound to `argId` only to read fields of `row`, which it adds to `named`. */
+function ReadsOnlyFields(
+  term: TermJson,
+  argId: number,
+  row: Record<string, TermJson>,
+  named: Set<string>,
+): boolean {
+  if (!IsObject(term)) {
+    return true;
+  }
+  if (IsVar(term, argId)) {
+    return false;
+  }
+  const parts: unknown[] = Object.values(term);
+  const [type, args] = parts;
+  const [source, field] = IsList(args) ? args : [];
+  const isField =
+    type === TermType.BRACKET &&
+    IsTermJson(source) &&
+    IsVar(source, argId) &&
+    IsText(field) &&
+    Object.hasOwn(row, field);
+  if (isField) {
+    named.add(field);
+    return true;
+  }
+  return parts.every(
+    (part) => IsTermJson(part) && ReadsOnlyFields(part, argId, row, named),
+  );
+}
+
+/**
+ * The function of a filter as a predicate on a stored row: it receives only the fields it names,
+ * normalized, so each is read once. Undefined when it uses the row for anything but its declared
+ * fields, and so needs all of it.
+ */
+export function StoredRowPredicate(
+  table: ExternalTable,
+  func: QueryStage<"func">,
+  context: DecodingContext,
+): TermJson | undefined {
+  const storedId = allocateArgNumber();
+  const argId = allocateArgNumber();
+  const row = NormalizedRow(table, [TermType.VAR, [storedId]]);
+  const body = DecodeFunction(func, context, [[TermType.VAR, [argId]]]);
+  const named = new Set<string>();
+  if (body === undefined || !ReadsOnlyFields(body, argId, row, named)) {
+    return undefined;
+  }
+  const fields = Object.fromEntries(
+    [...named].map((name) => [name, row[name]]),
+  );
+  const predicate = [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], body]];
+  return [
+    TermType.FUNC,
+    [
+      [TermType.MAKE_ARRAY, [storedId]],
+      [TermType.FUNCALL, [predicate, fields]],
+    ],
+  ];
+}
+
 /** A key's stored data, or whatever a text or a payload claims it to be. */
 export type KeyData =
   | string
@@ -125,7 +206,7 @@ export type KeyData =
   | { [field: string]: KeyData };
 
 /** Whether `value` is key data: a primitive, null, undefined, a date, or a list or object of key data. */
-export function IsKeyData(value: unknown): value is KeyData {
+function IsKeyData(value: unknown): value is KeyData {
   if (IsList(value)) {
     return value.every(IsKeyData);
   }

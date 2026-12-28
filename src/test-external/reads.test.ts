@@ -8,6 +8,7 @@ import {
 
 import { GetOptions } from "../config";
 import { SelectionQuery } from "../implementations/database/selection";
+import type { QueryStage } from "../implementations/database/utils";
 import { type ErpTables, Native, RegisterErp } from "./erp";
 import {
   AdminConnection,
@@ -27,6 +28,11 @@ let erp: Schema<ErpTables>;
 
 function Table(name: string) {
   return erp.instance().table(name);
+}
+
+function BuiltTerm(query: { build(): QueryStage[] }): string {
+  const context = SelectionQuery.newContext();
+  return JSON.stringify(SelectionQuery.buildTermJson(query.build(), context));
 }
 
 async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
@@ -212,6 +218,69 @@ describe("the values an external RethinkDB table answers", () => {
         erp.instance("tenant-1").table("orders").count().run(),
       ),
     ).to.contain("tenant-1");
+  });
+});
+
+describe("filtering an external RethinkDB table", () => {
+  before(async () => {
+    erp = await RegisterErp();
+  });
+
+  it("compares the declared value of a field, not the stored one", async () => {
+    const products = await RegisterErp(
+      { products: { fields: { price: "string" }, indexes: {} } },
+      "erp_filter_values",
+    );
+    const priced = (price: string | number) =>
+      products
+        .instance()
+        .table("products")
+        .filter((row) => row.key("price").eq(price))
+        .run();
+    expect(await priced(10.5)).to.deep.equal([]);
+    expect(await priced("12")).to.deep.equal([
+      { _id: "SKU-legacy", price: "12" },
+    ]);
+  });
+
+  it("matches no row on a field the declaration leaves out, though the stored rows hold it", async () => {
+    const rows = await Table("customers")
+      .filter((row) => row.key("phone").match("33"))
+      .run();
+    expect(rows).to.deep.equal([]);
+  });
+
+  it("gives a filter that reads the row itself all its declared fields, not only those it names", async () => {
+    const paid = await Native<number>((table) =>
+      table("orders").filter({ status: "paid" }).count(),
+    );
+    const orders = Table("orders").filter((row) =>
+      row.key("status").eq("paid").and(row.hasfields("total")),
+    );
+    expect(paid).to.be.above(0);
+    expect(await orders.count().run()).to.equal(paid);
+  });
+
+  it("reads the one field the filter names, without building the others first", () => {
+    const orders = Table("orders");
+    for (const source of [orders, orders.orderBy("_id")]) {
+      const paid = source.filter((row) => row.key("status").eq("paid"));
+      expect(BuiltTerm(paid.count()))
+        .to.contain('"status"')
+        .and.to.not.contain('"note"');
+    }
+  });
+
+  it("reads a field once per row when a nested function uses it, not once per element", () => {
+    const repeated = Table("customers").filter((row) => {
+      const tags = row.key("tags").cast<string[]>();
+      return tags
+        .filter((tag) => tags.includes(tag))
+        .count()
+        .gt(1);
+    });
+    const readsOfTags = BuiltTerm(repeated.count()).split('"ARRAY"').length - 1;
+    expect(readsOfTags).to.equal(1);
   });
 });
 

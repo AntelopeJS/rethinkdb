@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
-import { Schema } from "@antelopejs/interface-database/schema";
+import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
 const SCHEMA_ID = "untyped-operations";
 const INSTANCE = "one";
@@ -47,6 +47,26 @@ describe("a stage a caller writes by hand, past the contract", () => {
         .run(),
       [36],
     );
+  });
+
+  it("lookup refuses a plucked field that is no text, even when no row matches", async () => {
+    await assert.rejects(
+      Rows().lookup(Rows().pluck("_id", 4), "age", "_id").run(),
+      /Invalid path argument `4`/,
+    );
+  });
+
+  it("lookup finds nothing by a field the pluck leaves out, not the row the primary key holds", async () => {
+    const [row] = await Rows().lookup(Rows().pluck("age"), "name", "_id").run();
+    assert.equal(row.name, null);
+  });
+
+  it("lookup reads a plucked table the schema does not declare", async () => {
+    const registry = schema.instance(CROSS_INSTANCE).table("__instances__");
+    const [row] = await Rows()
+      .lookup(registry.pluck("_id"), "tenant_id", "_id")
+      .run();
+    assert.deepEqual(row.tenant_id, { _id: INSTANCE });
   });
 
   it("during refuses a hand-written stage with one bound", async () => {
