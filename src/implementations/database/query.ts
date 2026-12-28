@@ -9,7 +9,7 @@ import { Logger } from "../../utils/logger";
 import {
   OpenBoundedCursor,
   QueryTimeoutError,
-  SendQuery,
+  SendTerm,
 } from "../../connection";
 import { isWriteResult, SelectionQuery } from "./selection";
 import { GetOptions, IsExternal } from "../../config";
@@ -180,7 +180,7 @@ async function Opened(
     ? GetOptions().statementTimeoutMs
     : undefined;
   if (timeoutMs === undefined) {
-    const cursor = await SendQuery(term);
+    const cursor = await SendTerm(term);
     assert(cursor, "Query returned no cursor.");
     return { cursor };
   }

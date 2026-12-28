@@ -89,6 +89,11 @@ export function LookupKeys(local: TermJson): TermJson {
   ];
 }
 
+/** `keys` without the repeated ones: a `getAll` answers a row again for each. */
+export function DistinctKeys(keys: TermJson[]): TermJson[] {
+  return [...new Map(keys.map((key) => [JSON.stringify(key), key])).values()];
+}
+
 /** A `getAll` term reading every key of `keys`, a term answering a list. */
 export function GetAllKeys(
   source: TermJson,

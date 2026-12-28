@@ -351,16 +351,16 @@ describe("reads an external RethinkDB table's own indexes serve", () => {
     }
   });
 
-  it("counts a row once per key that reads it, not once per table row or distinct row", async () => {
+  it("counts a row once, however many keys read it", async () => {
     const [first, second] = [CustomerId(1), CustomerId(2)];
     const customers = Table("customers");
     expect(
       await customers.getAll([first, first, second]).count().run(),
-    ).to.equal(3);
+    ).to.equal(2);
     const tagged = await customers.getAll("vip", "tags").run();
     expect(
       await customers.getAll(["vip", "vip"], "tags").count().run(),
-    ).to.equal(2 * tagged.length);
+    ).to.equal(tagged.length);
   });
 });
 

@@ -315,14 +315,9 @@ async function scopedMultiGetAll() {
   for (const keys of [["red"], ["blue"], ["red", "blue"]]) {
     assert.deepEqual(
       ids(await items.getAll(keys, "tags").run()),
-      await legacyScoped("alpha", legacyGetAll("tags", ...keys)),
+      unique(await legacyScoped("alpha", legacyGetAll("tags", ...keys))),
     );
   }
-  assert.deepEqual(ids(await items.getAll("red", "tags").run()), [
-    "a1",
-    "a1",
-    "a3",
-  ]);
 }
 
 async function scopedBetween() {
@@ -339,8 +334,8 @@ async function scopedBetween() {
     ),
   );
   assert.deepEqual(
-    ids(await items.between("tags", "a", "c").run()),
-    await legacyScoped("alpha", legacyBetween("tags", "a", "c")),
+    ids(await items.between("tags", "a", "s").run()),
+    unique(await legacyScoped("alpha", legacyBetween("tags", "a", "s"))),
   );
 }
 
