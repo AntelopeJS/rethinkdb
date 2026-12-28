@@ -52,7 +52,6 @@ const SIMPLE_STAGE_MAP = new Map<string, number>([
   ["arr_min", TermType.MIN],
   ["arr_max", TermType.MAX],
   ["arr_includes", TermType.CONTAINS],
-  ["obj_merge", TermType.MERGE],
   ["obj_keys", TermType.KEYS],
   ["obj_values", TermType.VALUES],
   ["date_tod", TermType.TIME_OF_DAY],
@@ -101,6 +100,29 @@ function DuringBound(bound: TermJson): TermJson {
     ];
   }
   return Number.isFinite(bound) ? time : bound;
+}
+
+/** ReQL merges nested objects into each other, where the contract has each field of `other` replace the whole field. */
+function ShallowMerge(value: TermJson, other: TermJson): TermJson {
+  const argId = allocateArgNumber();
+  const incoming: TermJson = [TermType.VAR, [argId]];
+  const kept: TermJson = [
+    TermType.WITHOUT,
+    [value, [TermType.ARGS, [[TermType.KEYS, [incoming]]]]],
+  ];
+  return [
+    TermType.FUNCALL,
+    [
+      [
+        TermType.FUNC,
+        [
+          [TermType.MAKE_ARRAY, [argId]],
+          [TermType.MERGE, [kept, incoming]],
+        ],
+      ],
+      other,
+    ],
+  ];
 }
 
 /** ReQL filters keep everything but false and null, where the contract rejects a 0 too. */
@@ -214,6 +236,7 @@ const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
       ];
     },
   ],
+  ["obj_merge", (expr, other: TermJson) => ShallowMerge(expr.value, other)],
   ["arr_index", (expr, key: TermJson) => [TermType.BRACKET, [expr.value, key]]],
   [
     "arr_slice",
