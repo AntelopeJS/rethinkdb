@@ -86,6 +86,8 @@ config: {
 | `statementTimeoutMs` | Time limit, in milliseconds, of each read of an external instance. The module closes the connection of a read that runs past it. It must be a positive safe integer.              |
 | `catalog`            | `{ enabled?: boolean }`. Turns the catalog of an external instance on or off. Unset, the catalog answers under `ajs project dev` and `ajs project run` only.                      |
 
+The module turns on `noDelay` for the connections of its queries, so a query is sent at once while another one runs. To turn it off, name the server in `server` or `servers` and set `noDelay: false` there.
+
 The module refuses to start when none of `url`, `pool`, or `connection` is set, and when `mode` is neither `owned` nor `external`. The option types come from [`rethinkdb-ts`](https://github.com/rethinkdb/rethinkdb-ts).
 
 ## Quick start
