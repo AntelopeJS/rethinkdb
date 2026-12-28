@@ -1,8 +1,13 @@
 import { r } from "rethinkdb-ts";
 import { expect } from "chai";
+import { TermType } from "rethinkdb-ts/lib/proto/enums";
+import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import type { Stream, ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
+import { executeTermJson } from "../connection";
+import { SelectionQuery } from "../implementations/database/selection";
+import { IsList, IsTermJson } from "../implementations/database/utils";
 import { type ErpRow, type ErpTables, Native, RegisterErp } from "./erp";
 import { AdminConnection, CLIENT_DATABASE } from "./fixture";
 
@@ -27,30 +32,23 @@ function shipment(position: number) {
   return position % LANE_EVERY === 0 ? { ...row, lane: "north" } : row;
 }
 
-async function createShipments() {
+async function createTable(name: string, primaryKey: string, rows: object[]) {
   const connection = await AdminConnection();
   const db = r.db(CLIENT_DATABASE);
   try {
-    await db.tableCreate(TABLE, { primaryKey: PRIMARY_KEY }).run(connection);
-    await db.table(TABLE).indexCreate("lane").run(connection);
-    await db.table(TABLE).indexWait().run(connection);
-    await db
-      .table(TABLE)
-      .insert(
-        Array.from({ length: SHIPMENT_COUNT }, (_, position) =>
-          shipment(position),
-        ),
-      )
-      .run(connection);
+    await db.tableCreate(name, { primaryKey }).run(connection);
+    await db.table(name).indexCreate("lane").run(connection);
+    await db.table(name).indexWait().run(connection);
+    await db.table(name).insert(rows).run(connection);
   } finally {
     await connection.close();
   }
 }
 
-async function dropShipments() {
+async function dropTable(name: string) {
   const connection = await AdminConnection();
   try {
-    await r.db(CLIENT_DATABASE).tableDrop(TABLE).run(connection);
+    await r.db(CLIENT_DATABASE).tableDrop(name).run(connection);
   } finally {
     await connection.close();
   }
@@ -82,7 +80,13 @@ async function listEveryPageWhileRowsGrow(
 describe("pages of external rows that share the sorted value", function () {
   this.timeout(SUITE_TIMEOUT_MS);
   beforeEach(async () => {
-    await createShipments();
+    await createTable(
+      TABLE,
+      PRIMARY_KEY,
+      Array.from({ length: SHIPMENT_COUNT }, (_, position) =>
+        shipment(position),
+      ),
+    );
     shipments = await RegisterErp(
       {
         [TABLE]: {
@@ -103,7 +107,7 @@ describe("pages of external rows that share the sorted value", function () {
       "erp-sorted-pages",
     );
   });
-  afterEach(dropShipments);
+  afterEach(() => dropTable(TABLE));
 
   for (const [field, sort] of [
     ["carrier", "a field no index holds"],
@@ -271,4 +275,230 @@ describe("filtered pages of external rows sorted by an index", () => {
       }
     });
   }
+});
+
+const PARCELS = "parcels";
+const PARCEL_COUNT = 900;
+const HOURS = 10;
+const ODD_WEIGHTS = [null, undefined, "7", true];
+const DIRECTIONS = ["asc", "desc"] as const;
+
+type Direction = (typeof DIRECTIONS)[number];
+
+interface Parcel {
+  id: string;
+  carrier: string;
+  lane: string | null;
+  /** The weight the row reads as, and what the table stores in its place when that is null. */
+  weight: number | null;
+  oddWeight: string | boolean | null | undefined;
+  /** The text of a date the table stores as a date in the time zone it names. */
+  sent: string | null;
+}
+
+const parcels = Array.from({ length: PARCEL_COUNT }, (_, position): Parcel => {
+  const hour = `2025-01-01T0${position % HOURS}:00:00`;
+  return {
+    id: `parcel-${(position * 7) % PARCEL_COUNT}`,
+    carrier: CARRIERS[position % CARRIERS.length],
+    lane: position % 4 ? "north" : null,
+    weight: position % 2 ? (position % 50) - 20.5 : null,
+    oddWeight: ODD_WEIGHTS[(position / 2) % ODD_WEIGHTS.length],
+    sent: [null, `${hour}+09:00`, `${hour}-05:00`][position % 3],
+  };
+});
+
+function storedParcel({ weight, oddWeight, sent, ...row }: Parcel) {
+  const sentAt = sent === null ? null : r.ISO8601(sent);
+  const stored = { ...row, sent: sentAt, undeclared: "stored" };
+  const storedWeight = weight ?? oddWeight;
+  return storedWeight === undefined
+    ? stored
+    : { ...stored, weight: storedWeight };
+}
+
+function sentAtOf({ sent }: Parcel): number | null {
+  return sent === null ? null : Date.parse(sent);
+}
+
+function weightOf({ weight }: Parcel): number | null {
+  return weight;
+}
+
+function compare(
+  left: number | string | null,
+  right: number | string | null,
+): number {
+  if (left === right) {
+    return 0;
+  }
+  return left === null || (right !== null && left < right) ? -1 : 1;
+}
+
+/** The ids of `rows` sorted here by `valueOf`, null first, rows that share a value by ascending id. */
+function sortedIds(
+  rows: Parcel[],
+  valueOf: (row: Parcel) => number | string | null,
+  direction: Direction,
+): string[] {
+  const sign = direction === "asc" ? 1 : -1;
+  return rows
+    .slice()
+    .sort(
+      (left, right) =>
+        sign * compare(valueOf(left), valueOf(right)) ||
+        compare(left.id, right.id),
+    )
+    .map((row) => row.id);
+}
+
+function termOf(read: Stream<ErpRow>): TermJson {
+  return SelectionQuery.buildTermJson(
+    read.build(),
+    SelectionQuery.newContext(),
+  );
+}
+
+/** `term` as a server runs it whose `distinct` answers the elements in the order it reads them. */
+function DistinctInReadOrder(term: TermJson): TermJson {
+  if (!IsList(term)) {
+    return term;
+  }
+  const [type, args, ...options] = term;
+  if (!IsList(args) || !args.every(IsTermJson)) {
+    return term;
+  }
+  const read = args.map((arg) => DistinctInReadOrder(arg));
+  return type === TermType.DISTINCT
+    ? [TermType.COERCE_TO, [...read, "array"]]
+    : [type, read, ...options];
+}
+
+describe("pages of an external table sorted on a field no index holds", () => {
+  let schema: Schema<ErpTables>;
+
+  before(async () => {
+    await createTable(PARCELS, "id", parcels.map(storedParcel));
+    schema = await RegisterErp(
+      {
+        [PARCELS]: {
+          fields: {
+            _id: "string",
+            carrier: "string",
+            weight: "number",
+            sent: "date",
+          },
+          indexes: {},
+        },
+      },
+      "erp-parcels",
+    );
+  });
+  after(() => dropTable(PARCELS));
+
+  function Parcels() {
+    return schema.instance().table(PARCELS);
+  }
+
+  async function listEveryPage(
+    read: Stream<ErpRow>,
+    field: string,
+    direction: Direction,
+  ): Promise<ErpRow[]> {
+    const listed: ErpRow[] = [];
+    for (let offset = 0; offset < PARCEL_COUNT; offset += PAGE_SIZE) {
+      const page = read.orderBy(field, direction).slice(offset, PAGE_SIZE);
+      listed.push(...(await page.run()));
+    }
+    return listed;
+  }
+
+  for (const direction of DIRECTIONS) {
+    it(`hold the rows of an index read that share the value by ascending _id, ${direction}, not in the order of an array or of the end of the list`, async () => {
+      const listed = await listEveryPage(
+        Parcels().getAll("north", "lane"),
+        "carrier",
+        direction,
+      );
+      const north = parcels.filter((row) => row.lane === "north");
+      expect(listed.map((row) => row._id)).to.deep.equal(
+        sortedIds(north, (row) => row.carrier, direction),
+      );
+    });
+
+    it(`sort a null, a missing value and one of another type as the null they read as, ${direction}, not as the stored value`, async () => {
+      const listed = await listEveryPage(Parcels(), "weight", direction);
+      const weights = new Map(parcels.map((row) => [row.id, row.weight]));
+      expect(listed.map((row) => [row._id, row.weight])).to.deep.equal(
+        sortedIds(parcels, weightOf, direction).map((id) => [
+          id,
+          weights.get(id),
+        ]),
+      );
+    });
+
+    it(`sort dates of two time zones by instant, ${direction}, and keep the rows without one, not by text or without those rows`, async () => {
+      const listed = await listEveryPage(Parcels(), "sent", direction);
+      expect(listed.map((row) => row._id)).to.deep.equal(
+        sortedIds(parcels, sentAtOf, direction),
+      );
+    });
+
+    it(`answer the rows left at the end, ${direction}, and none past it, not rows counted from the other end`, async () => {
+      const sorted = Parcels().orderBy("weight", direction);
+      const last = await sorted.slice(PARCEL_COUNT - 2, PAGE_SIZE).run();
+      expect(last.map((row) => row._id)).to.deep.equal(
+        sortedIds(parcels, weightOf, direction).slice(-2),
+      );
+      for (const offset of [PARCEL_COUNT, PARCEL_COUNT + 1]) {
+        expect(await sorted.slice(offset, PAGE_SIZE).run()).to.deep.equal([]);
+      }
+    });
+  }
+
+  it("hold the rows orderBy sorts first on a server whose distinct keeps the order it reads, not the first rows read", async () => {
+    for (const direction of DIRECTIONS) {
+      const page = Parcels().orderBy("weight", direction).slice(0, PAGE_SIZE);
+      const onThatServer = DistinctInReadOrder(termOf(page));
+      expect(onThatServer).to.not.deep.equal(termOf(page));
+      expect(await executeTermJson(onThatServer)).to.deep.equal(
+        await page.run(),
+      );
+    }
+  });
+
+  it("answer the declared fields of a row, not the stored row", async () => {
+    const [row] = await Parcels().orderBy("carrier").slice(0, 1).run();
+    expect(row).to.have.all.keys("_id", "carrier", "weight", "sent");
+  });
+
+  it("refuse a count past the largest limit of the server, as a page sorted on an index does, and do not answer it", async () => {
+    for (const field of ["_id", "weight"]) {
+      const refusal = await Parcels()
+        .orderBy(field)
+        .slice(0, 2 ** 31)
+        .run()
+        .then(
+          (rows) => `answered ${rows.length} rows`,
+          (error: unknown) => String(error),
+        );
+      expect(refusal).to.contain("Integer too large");
+    }
+  });
+
+  it("build the declared form of their own rows only, not of each row the sort reads", () => {
+    for (const direction of DIRECTIONS) {
+      const term = termOf(
+        Parcels().orderBy("weight", direction).slice(0, PAGE_SIZE),
+      );
+      const declaredRow = '"carrier":';
+      expect(term).to.have.property("0", TermType.MAP);
+      expect(JSON.stringify(term)).to.contain(declaredRow);
+      expect(term)
+        .to.have.nested.property("[1][0]")
+        .that.satisfies(
+          (rows: TermJson) => !JSON.stringify(rows).includes(declaredRow),
+        );
+    }
+  });
 });
