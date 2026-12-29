@@ -153,8 +153,11 @@ function runAtomicStages(stages: QueryStage[]) {
   const query = SelectionQuery.decode(prefix, SelectionQuery.newContext());
   assert(query.instanceId !== CROSS_INSTANCE, "Atomic mutation must be scoped");
   return runAtomicMutation(
-    query.getTableTerm(),
-    query.instanceId ?? "",
+    {
+      rows: query.getTableTerm(),
+      schemaId: query.schemaId,
+      tenantId: query.instanceId ?? "",
+    },
     terminal.args[0],
     terminal.args[1],
   );

@@ -8,6 +8,7 @@ import type {
 
 import { Logger } from "../../utils/logger";
 import { executeTermJson } from "../../connection";
+import { IsWriteResult, validateWriteResult } from "../../write-result";
 import { IsExternal } from "../../config";
 import {
   type ExternalTable,
@@ -198,6 +199,50 @@ export function IsValidInstance(schemaId: string, instanceId: string): boolean {
   );
 }
 
+/** A named instance that its schema's registry does not hold. */
+export class UnknownInstanceError extends Error {
+  public constructor(schemaId: string, instanceId: string) {
+    super(
+      `Instance '${instanceId}' of schema '${schemaId}' does not exist; call createInstance first`,
+    );
+  }
+}
+
+/**
+ * What a write runs on: `rows`, a term, in the instance `tenantId` of the schema, or across all of
+ * them without one.
+ */
+export interface WriteTarget {
+  rows: TermJson;
+  schemaId: string;
+  tenantId?: string;
+}
+
+/**
+ * Runs `write`, a term that never answers null, and throws when it reports row errors. A write in a
+ * named instance reads the registry in the same request, and is refused once another process
+ * destroyed the instance: this process then forgets it.
+ */
+export async function ExecuteWrite(
+  { schemaId, tenantId }: WriteTarget,
+  write: TermJson,
+): Promise<any> {
+  if (!tenantId) {
+    return executeTermJson(write);
+  }
+  const registered: TermJson = [TermType.GET, [registryOf(schemaId), tenantId]];
+  const answer: unknown = await executeTermJson([
+    TermType.BRANCH,
+    [[TermType.EQ, [registered, null]], null, write],
+  ]);
+  if (answer === null) {
+    existingInstances.get(schemaId)?.delete(tenantId);
+    throw new UnknownInstanceError(schemaId, tenantId);
+  }
+  validateWriteResult(write, IsWriteResult(answer) ? answer : undefined);
+  return answer;
+}
+
 /** Learns the instance `instanceId` from the registry when another process created it. */
 export async function LearnInstance(schemaId: string, instanceId: string) {
   if (IsValidInstance(schemaId, instanceId) || !IsPrimaryKeyText(instanceId)) {
@@ -244,6 +289,10 @@ export async function CreateInstance(
   return id;
 }
 
+/**
+ * Deletes the rows of the instance, then its registry row, from which on every process refuses its
+ * writes, then the rows written in between.
+ */
 export async function DestroyInstance(
   schemaId: string,
   instanceId: string | undefined,
@@ -254,16 +303,19 @@ export async function DestroyInstance(
   const schema = GetSchema(schemaId);
   const db: TermJson = [TermType.DB, [schemaId]];
 
-  await Promise.all(
-    Object.keys(schema).map((tableName) =>
-      deleteInstanceRows(db, tableName, id),
-    ),
-  );
+  const deleteRows = () =>
+    Promise.all(
+      Object.keys(schema).map((tableName) =>
+        deleteInstanceRows(db, tableName, id),
+      ),
+    );
 
+  await deleteRows();
   await executeTermJson([
     TermType.DELETE,
     [[TermType.GET, [registryOf(schemaId), id]]],
   ]);
+  await deleteRows();
 
   existingInstances.get(schemaId)?.delete(id);
 }
