@@ -20,9 +20,11 @@ import {
 } from "./instance-writes";
 import { ReplaceRows } from "./replace";
 import {
+  ExecuteWrite,
   FindIndex,
   HasCrossInstanceIndex,
   IsValidInstance,
+  UnknownInstanceError,
   WaitForSchemaReady,
 } from "./schema";
 import {
@@ -100,9 +102,7 @@ function resolveTenantContext(
   assertInstanceId(tableName, instanceId);
   const tenantId = instanceId ?? "";
   if (!IsValidInstance(schemaId, tenantId)) {
-    throw new Error(
-      `Instance '${tenantId}' of schema '${schemaId}' does not exist; call createInstance first`,
-    );
+    throw new UnknownInstanceError(schemaId, tenantId);
   }
   return { kind: "scoped", tenantId };
 }
@@ -267,7 +267,7 @@ export class SelectionQuery {
     await WaitForSchemaReady(this.schemaId);
     const RUN_HANDLERS = {
       insert: () => this.runInsert(),
-      update: () => UpdateRows(this.term, this.newValue),
+      update: () => UpdateRows(this.writeTarget(), this.newValue),
       replace: () => this.runReplace(),
       delete: () => this.runDelete(),
     } satisfies Record<WriteResultType, () => Promise<any>>;
@@ -301,6 +301,11 @@ export class SelectionQuery {
     return result;
   }
 
+  /** The rows this query selected, in its instance or, with `CROSS_INSTANCE`, across all of them. */
+  private writeTarget() {
+    return { rows: this.term, schemaId: this.schemaId, ...this.tenant };
+  }
+
   private async runInsert() {
     if (this.tenant.kind === "cross") {
       throw new Error(
@@ -315,7 +320,8 @@ export class SelectionQuery {
     const run = HasComputedKeys(this.insertRawArgs)
       ? InsertComputed
       : InsertGiven;
-    return run(this.getTableTerm(), value, insertOpts, this.insertRawArgs);
+    const target = { ...this.writeTarget(), rows: this.getTableTerm() };
+    return run(target, value, insertOpts, this.insertRawArgs);
   }
 
   private stampTenantId(value: TermJson, tenantId: string): TermJson {
@@ -517,12 +523,15 @@ export class SelectionQuery {
         `Replace with CROSS_INSTANCE is not supported on table '${this.tableName}' (would silently strip the tenant_id from the replaced document; use update for cross-instance mutations)`,
       );
     }
-    return ReplaceRows(this.term, this.newValue, this.tenant.tenantId);
+    return ReplaceRows(
+      { ...this.writeTarget(), tenantId: this.tenant.tenantId },
+      this.newValue,
+    );
   }
 
   private async runDelete() {
     const deleteTerm: TermJson = [TermType.DELETE, [this.term]];
-    const result: unknown = await executeTermJson(deleteTerm);
+    const result: unknown = await ExecuteWrite(this.writeTarget(), deleteTerm);
     return IsWriteResult(result) ? result.deleted : 0;
   }
 

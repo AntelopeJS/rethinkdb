@@ -12,8 +12,8 @@ import {
   ValidateAtomicMutation,
 } from "@antelopejs/interface-database/atomic";
 
-import { executeTermJson } from "../../connection";
 import { IsWriteResult, type WriteResult } from "../../write-result";
+import { ExecuteWrite, UnknownInstanceError, type WriteTarget } from "./schema";
 import { allocateArgNumber, TENANT_ID_FIELD } from "./utils";
 
 const DEFINITIVE_ERRORS = new Set([
@@ -37,18 +37,20 @@ function isRevision(expected: string | MissingRevision): expected is string {
 }
 
 export async function runAtomicMutation<T>(
-  table: TermJson,
-  tenantId: string,
+  target: WriteTarget & { tenantId: string },
   key: string,
   request: AtomicMutation<T>,
 ): Promise<AtomicMutationOutcome> {
   ValidateAtomicMutation(key, request, [TENANT_ID_FIELD]);
-  const term = buildAtomicTerm(table, tenantId, key, request);
+  const term = buildAtomicTerm(target.rows, target.tenantId, key, request);
   try {
-    const result: unknown = await executeTermJson(term);
+    const result: unknown = await ExecuteWrite(target, term);
     return IsWriteResult(result) ? mutationOutcome(result) : "unknown";
   } catch (error) {
-    if (isRethinkDBError(error) && DEFINITIVE_ERRORS.has(error.type)) {
+    const isDefinitive =
+      error instanceof UnknownInstanceError ||
+      (isRethinkDBError(error) && DEFINITIVE_ERRORS.has(error.type));
+    if (isDefinitive) {
       throw error;
     }
     return "unknown";

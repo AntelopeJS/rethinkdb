@@ -3,10 +3,10 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { IsQuery, IsValueProxy } from "@antelopejs/interface-database";
 import type { WriteDocument } from "@antelopejs/interface-database/common";
 
-import { executeTermJson } from "../../connection";
 import { IsWriteResult, validateWriteResult } from "../../write-result";
 import { ShallowMerge } from "./expression";
 import { Func } from "./external-read";
+import { ExecuteWrite, type WriteTarget } from "./schema";
 import {
   allocateArgNumber,
   IsList,
@@ -62,14 +62,14 @@ export function HasComputedKeys(documents: WriteDocument[]): boolean {
 
 /** Inserts `value`, the term of `documents`, and answers the key of each: its `_id`, or the one the server generated. */
 export async function InsertGiven(
-  table: TermJson,
+  target: WriteTarget,
   value: TermJson,
   options: { conflict?: TermJson },
   documents: WriteDocument[],
 ) {
-  const result: unknown = await executeTermJson([
+  const result: unknown = await ExecuteWrite(target, [
     TermType.INSERT,
-    [table, value],
+    [target.rows, value],
     options,
   ]);
   const generatedKeys = IsWriteResult(result)
@@ -87,13 +87,13 @@ export async function InsertGiven(
  * the keys it generated in the result of an insert, so the keys are read from the changes it returns.
  */
 export async function InsertComputed(
-  table: TermJson,
+  target: WriteTarget,
   documents: TermJson,
   options: { conflict?: TermJson },
 ): Promise<string[]> {
   const insert: TermJson = [
     TermType.INSERT,
-    [table, documents],
+    [target.rows, documents],
     { ...options, return_changes: "always" },
   ];
   const [resultId, changeId] = [allocateArgNumber(), allocateArgNumber()];
@@ -117,7 +117,7 @@ export async function InsertComputed(
     TermType.MAKE_ARRAY,
     [[TermType.WITHOUT, [result, "changes"]], keys],
   ];
-  const answer: unknown = await executeTermJson([
+  const answer: unknown = await ExecuteWrite(target, [
     TermType.FUNCALL,
     [[TermType.FUNC, [[TermType.MAKE_ARRAY, [resultId]], body]], insert],
   ]);
@@ -127,13 +127,13 @@ export async function InsertComputed(
 }
 
 /**
- * Updates `rows` by `changes`, a document or a function of the row, and answers how many changed.
- * ReQL's own `update` merges a nested object into the stored one, where the contract has each named
- * field replaced whole. Null changes leave the row as it is. The server refuses a query inside the
+ * Updates the rows of `target` by `changes`, a document or a function of the row, and answers how
+ * many changed. ReQL's own `update` merges a nested object into the stored one, where the contract
+ * has each named field replaced whole. Null changes leave the row as it is. The server refuses a query inside the
  * function of a `replace`, so it evaluates a document first.
  */
 export async function UpdateRows(
-  rows: TermJson,
+  target: WriteTarget,
   changes: TermJson,
 ): Promise<number> {
   const replaceBy = (changesOf: (row: TermJson) => TermJson): TermJson => {
@@ -145,10 +145,11 @@ export async function UpdateRows(
       const applied: TermJson = [TermType.FUNCALL, [apply, changesOf(row)]];
       return [TermType.BRANCH, [[TermType.EQ, [row, null]], null, applied]];
     });
-    return [TermType.REPLACE, [rows, updated]];
+    return [TermType.REPLACE, [target.rows, updated]];
   };
   const isFunction = IsList(changes) && changes[0] === TermType.FUNC;
-  const result: unknown = await executeTermJson(
+  const result: unknown = await ExecuteWrite(
+    target,
     isFunction
       ? replaceBy((row) => [TermType.FUNCALL, [changes, row]])
       : [TermType.FUNCALL, [Func((given) => replaceBy(() => given)), changes]],
