@@ -20,7 +20,6 @@ interface SampledType {
 export interface TableFacts {
   name: string;
   primaryKey: string;
-  estimatedRows: number;
   indexes: IndexFacts[];
   /** The `typeOf` of the primary index's first and last keys; absent for an empty table. */
   ends?: [string, string];
@@ -99,7 +98,6 @@ function CountTypes(groups: SampledGroup[]): SampledType[] {
 
 interface TableInfo {
   primary_key?: string;
-  doc_count_estimates?: number[];
 }
 
 const DEFAULT_PRIMARY_KEY = "id";
@@ -231,10 +229,6 @@ export async function ProbeTable(
   return {
     name,
     primaryKey,
-    estimatedRows: (info.doc_count_estimates ?? []).reduce(
-      (sum, count) => sum + count,
-      0,
-    ),
     indexes,
     ends,
     uuidKeys,

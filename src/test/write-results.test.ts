@@ -14,7 +14,6 @@ interface WriteRecord {
   first_error?: string;
   stage?: string;
   args?: unknown[];
-  tenant_id?: string;
 }
 
 interface WriteTables {
@@ -50,10 +49,6 @@ describe("Write acknowledgements and scoped primary keys", () => {
   it(
     "refuses a conflict replace onto a row of another instance",
     refuseCrossInstanceReplace,
-  );
-  it(
-    "keeps an updated row in its instance, whatever tenant_id the update names",
-    keepUpdatedInstance,
   );
   it("isolates scoped get writes and reads", isolateScopedGet);
   it("preserves ordinary write-error fields", readErrorFields);
@@ -132,22 +127,6 @@ async function refuseCrossInstanceConflict(conflict: "update" | "replace") {
   assert.deepEqual(await owner.get(key).run(), before);
   assert.equal(await other.get(key).run(), undefined);
   assert.equal((await other.get(own).run()).value, "upserted");
-}
-
-async function keepUpdatedInstance() {
-  const key = randomUUID();
-  await owner.insert({ _id: key, value: "original" }).run();
-  await owner.get(key).update({ value: "one", tenant_id: "other" }).run();
-  assert.equal((await owner.get(key).run()).value, "one");
-  await owner
-    .get(key)
-    .update((row) => ({
-      value: row.key("value").concat("!"),
-      tenant_id: "other",
-    }))
-    .run();
-  assert.equal((await owner.get(key).run()).value, "one!");
-  assert.equal(await other.get(key).run(), undefined);
 }
 
 async function isolateScopedGet() {

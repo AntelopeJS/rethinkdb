@@ -70,7 +70,7 @@ function ranked() {
 /** Whether the rows the sort by rank reads, and the rows it answers, go through a filter that names `text`. */
 function filtersAroundSort(query: Selectable, text = "open"): boolean[] {
   const context = SelectionQuery.newContext();
-  const term = SelectionQuery.buildTermJson(query.build(), context);
+  const term = SelectionQuery.decode(query.build(), context).buildTerm();
   return JSON.stringify(term)
     .split(JSON.stringify([TermType.ASC, ["rank"]]))
     .map((side) => side.includes(JSON.stringify(text)));

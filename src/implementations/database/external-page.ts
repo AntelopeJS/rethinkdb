@@ -2,10 +2,10 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import type { ExternalTable } from "./external-descriptor";
-import { Func, NormalizedRow } from "./external-read";
+import { NormalizedRow } from "./external-read";
 import { InKeyOrder } from "./key-order";
-import { GetIndex } from "./schema";
-import { allocateArgNumber, IsNumber, type QueryStage } from "./utils";
+import { FindIndex } from "./schema";
+import { allocateArgNumber, Func, IsNumber, type QueryStage } from "./utils";
 
 /** The largest `limit` the server takes: it refuses a read past it, so such a page is left as it is. */
 const LARGEST_LIMIT = 2 ** 31 - 1;
@@ -99,7 +99,7 @@ export function SortedPage(
     return undefined;
   }
   const { index, direction } = sort.options;
-  const { fields = [index] } = GetIndex(schemaId, table.table, index);
+  const fields = FindIndex(schemaId, table.table, index)?.fields ?? [index];
   const [offset, count] = slice.args;
   const [field] = fields;
   const [rowId, positionId] = [allocateArgNumber(), allocateArgNumber()];

@@ -46,7 +46,7 @@ function items() {
 
 function readsIndex(query: Selectable): boolean {
   const context = SelectionQuery.newContext();
-  const term = SelectionQuery.buildTermJson(query.build(), context);
+  const term = SelectionQuery.decode(query.build(), context).buildTerm();
   return JSON.stringify(term).includes('__i"');
 }
 

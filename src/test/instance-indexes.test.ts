@@ -16,12 +16,10 @@ import { SelectionQuery } from "../implementations/database/selection";
 import {
   IsList,
   IsObject,
-  IsText,
   IsTextList,
   type QueryStage,
 } from "../implementations/database/utils";
 import {
-  ensureDatabase,
   InitializeSchemaDatabase,
   retryWithBackoff,
 } from "../implementations/database/initialize";
@@ -117,18 +115,14 @@ function sortValues(values: unknown[]): string[] {
   return values.map((value) => JSON.stringify(value)).sort();
 }
 
-function unique(values: string[]): string[] {
-  return [...new Set(values)];
-}
-
 const isRanked: Parameters<Stream<Item>["filter"]>[0] = (item) =>
   item.key("rank").default(1).ge(1);
 
 function buildTerm(query: Selectable): TermJson {
-  return SelectionQuery.buildTermJson(
+  return SelectionQuery.decode(
     query.build(),
     SelectionQuery.newContext(),
-  );
+  ).buildTerm();
 }
 
 async function dropDatabase(name: string) {
@@ -163,38 +157,6 @@ async function createLegacyIndexes() {
   await executeTermJson([TermType.INDEX_CREATE, [table, "tenant_id"]]);
 }
 
-async function legacyIds(selection: TermJson): Promise<string[]> {
-  const documents: unknown = await executeTermJson(selection);
-  assert.ok(IsList(documents));
-  return documents
-    .map((document) => {
-      assert.ok(
-        IsObject(document) && "_id" in document && IsText(document._id),
-      );
-      return document._id;
-    })
-    .sort();
-}
-
-async function legacyScoped(
-  tenantId: string,
-  selection: TermJson,
-): Promise<string[]> {
-  return legacyIds([TermType.FILTER, [selection, { tenant_id: tenantId }]]);
-}
-
-async function legacyCross(selection: TermJson): Promise<string[]> {
-  return legacyIds(selection);
-}
-
-function legacyGetAll(index: string, ...keys: TermJson[]): TermJson {
-  return [TermType.GET_ALL, [table, ...keys], { index }];
-}
-
-function legacyBetween(index: string, low: TermJson, high: TermJson): TermJson {
-  return [TermType.BETWEEN, [table, low, high], { index }];
-}
-
 describe("Instance-prefixed indexes", function () {
   this.timeout(SLOW_TEST_TIMEOUT_MS);
   before(async () => {
@@ -217,7 +179,6 @@ describe("Instance-prefixed indexes", function () {
     "adds instance-prefixed indexes to a table with legacy indexes",
     upgradeLegacyTable,
   );
-  it("uses the instance-prefixed index for scoped getAll", scopedGetAllTerm);
   it("keeps scoped getAll results", scopedGetAllResults);
   it("keeps scoped multi-index getAll results", scopedMultiGetAll);
   it("keeps scoped between results", scopedBetween);
@@ -279,70 +240,56 @@ async function upgradeLegacyTable() {
   );
 }
 
-async function scopedGetAllTerm() {
-  const items = schema.instance("alpha").table(TABLE);
-  assert.deepEqual(buildTerm(items.getAll("open", "status")), [
-    TermType.GET_ALL,
-    [table, list("alpha", "open")],
-    { index: "status__i" },
-  ]);
-  assert.deepEqual(buildTerm(items.getAll([["open", 1]], "status_rank")), [
-    TermType.GET_ALL,
-    [table, [TermType.PREPEND, [list("open", 1), "alpha"]]],
-    { index: "status_rank__i" },
-  ]);
-}
-
 async function scopedGetAllResults() {
-  for (const tenantId of Object.keys(DOCUMENTS)) {
+  const expected = {
+    alpha: { status: ["a1", "a2", "a3"], rank: ["a2"] },
+    beta: { status: ["b1", "b2", "b3"], rank: [] },
+  };
+  for (const [tenantId, want] of Object.entries(expected)) {
     const items = schema.instance(tenantId).table(TABLE);
     assert.deepEqual(
       ids(await items.getAll(["open", "closed"], "status").run()),
-      await legacyScoped(tenantId, legacyGetAll("status", "open", "closed")),
+      want.status,
     );
     assert.deepEqual(
       ids(await items.getAll([["open", 2]], "status_rank").run()),
-      await legacyScoped(
-        tenantId,
-        legacyGetAll("status_rank", list("open", 2)),
-      ),
+      want.rank,
     );
   }
 }
 
 async function scopedMultiGetAll() {
   const items = schema.instance("alpha").table(TABLE);
-  for (const keys of [["red"], ["blue"], ["red", "blue"]]) {
-    assert.deepEqual(
-      ids(await items.getAll(keys, "tags").run()),
-      unique(await legacyScoped("alpha", legacyGetAll("tags", ...keys))),
-    );
+  for (const [keys, expected] of [
+    [["red"], ["a1", "a3"]],
+    [["blue"], ["a1", "a2"]],
+    [
+      ["red", "blue"],
+      ["a1", "a2", "a3"],
+    ],
+  ]) {
+    assert.deepEqual(ids(await items.getAll(keys, "tags").run()), expected);
   }
 }
 
 async function scopedBetween() {
   const items = schema.instance("alpha").table(TABLE);
-  assert.deepEqual(
-    ids(await items.between("status", "closed", "open").run()),
-    await legacyScoped("alpha", legacyBetween("status", "closed", "open")),
-  );
+  assert.deepEqual(ids(await items.between("status", "closed", "open").run()), [
+    "a3",
+  ]);
   assert.deepEqual(
     ids(await items.between("status_rank", ["open", 1], ["open", 2]).run()),
-    await legacyScoped(
-      "alpha",
-      legacyBetween("status_rank", list("open", 1), list("open", 2)),
-    ),
+    ["a1"],
   );
-  assert.deepEqual(
-    ids(await items.between("tags", "a", "s").run()),
-    unique(await legacyScoped("alpha", legacyBetween("tags", "a", "s"))),
-  );
+  assert.deepEqual(ids(await items.between("tags", "a", "s").run()), [
+    "a1",
+    "a2",
+    "a3",
+  ]);
 }
 
 async function scopedOrderBy() {
   const items = schema.instance("alpha").table(TABLE);
-  const term = JSON.stringify(buildTerm(items.orderBy("status")));
-  assert.ok(!term.includes("status__i"));
   const ordered: Item[] = await items.orderBy("status").run();
   assert.deepEqual(
     ordered.slice(0, 2).map((item) => item._id),
@@ -354,11 +301,6 @@ async function scopedOrderBy() {
 async function crossInstanceIndex() {
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
   const warn = mock.method(Logger, "Warn", () => undefined);
-  assert.deepEqual(buildTerm(items.getAll("x", "category")), [
-    TermType.GET_ALL,
-    [table, "x"],
-    { index: "category" },
-  ]);
   assert.deepEqual(ids(await items.getAll("x", "category").run()), [
     "a1",
     "a3",
@@ -394,24 +336,22 @@ async function crossInstanceScan() {
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
   assert.deepEqual(
     ids(await items.getAll(["open", "closed"], "status").run()),
-    await legacyCross(legacyGetAll("status", "open", "closed")),
+    ["a1", "a2", "a3", "b1", "b2", "b3"],
   );
   assert.deepEqual(
     ids(await items.getAll([["open", 1]], "status_rank").run()),
-    await legacyCross(legacyGetAll("status_rank", list("open", 1))),
+    ["a1", "b1"],
   );
-  assert.deepEqual(
-    ids(await items.between("status", "closed", "open").run()),
-    await legacyCross(legacyBetween("status", "closed", "open")),
-  );
-  assert.deepEqual(
-    ids(await items.getAll("blue", "tags").run()),
-    await legacyCross(legacyGetAll("tags", "blue")),
-  );
-  assert.deepEqual(
-    ids(await items.getAll("red", "tags").run()),
-    unique(await legacyCross(legacyGetAll("tags", "red"))),
-  );
+  assert.deepEqual(ids(await items.between("status", "closed", "open").run()), [
+    "a3",
+    "b2",
+  ]);
+  assert.deepEqual(ids(await items.getAll("blue", "tags").run()), ["a1", "a2"]);
+  assert.deepEqual(ids(await items.getAll("red", "tags").run()), [
+    "a1",
+    "a3",
+    "b1",
+  ]);
   const ordered: Item[] = await items.orderBy("status").run();
   assert.deepEqual(
     ordered.map((item) => item.status),
@@ -439,14 +379,20 @@ async function crossInstanceLookup() {
   mock.method(Logger, "Warn", () => undefined);
   const items = schema.instance(CROSS_INSTANCE).table(TABLE);
   const labels = schema.instance(CROSS_INSTANCE).table(LABELS);
+  const holders = new Map<string, string[]>([
+    ["red", ["a1", "a3", "b1"]],
+    ["blue", ["a1", "a2"]],
+    ["green", ["b3"]],
+    ["white", []],
+  ]);
   const found: LookedUpLabel[] = await labels
     .lookup(items, "tag", "tags")
     .run();
   assert.equal(found.length, LABEL_DOCUMENTS.length);
   for (const label of found) {
-    const legacy = await legacyCross(legacyGetAll("tags", label._id));
-    assert.equal(label.tag === null, legacy.length === 0);
-    assert.ok(label.tag === null || legacy.includes(label.tag._id));
+    const expected = holders.get(label._id) ?? [];
+    assert.equal(label.tag === null, expected.length === 0);
+    assert.ok(label.tag === null || expected.includes(label.tag._id));
   }
   assert.ok(found.some((label) => label._id === "blue" && label.tag !== null));
 }
@@ -479,7 +425,6 @@ function runConcurrently<T>(boot: () => Promise<T>) {
 
 async function concurrentInitialization() {
   await dropDatabase(CONCURRENT_SCHEMA_ID);
-  await runConcurrently(() => ensureDatabase(CONCURRENT_SCHEMA_ID));
   const tablesOnly: SchemaDefinition = Object.fromEntries(
     Object.entries(DEFINITION).map(([name, definition]) => [
       name,

@@ -70,6 +70,17 @@ export function IsListTerm(value: TermJson): TermJson {
   return [TermType.EQ, [[TermType.TYPE_OF, [value]], "ARRAY"]];
 }
 
+/** A term answering whether `value`'s ReQL type is one of `types`. */
+export function IsOfType(value: TermJson, types: string[]): TermJson {
+  return [
+    TermType.CONTAINS,
+    [
+      [TermType.MAKE_ARRAY, types],
+      [TermType.TYPE_OF, [value]],
+    ],
+  ];
+}
+
 /** Whether `term` reads a whole table. */
 export function IsTableTerm(term: TermJson): boolean {
   return Array.isArray(term) && term[0] === TermType.TABLE;
@@ -114,6 +125,17 @@ export function allocateArgNumber() {
   return nextArgNumber++;
 }
 
+/** A one-argument ReQL function whose body is built from its argument. */
+export function Func(
+  body: (argument: TermJson) => TermJson | undefined,
+): TermJson {
+  const argId = allocateArgNumber();
+  return [
+    TermType.FUNC,
+    [[TermType.MAKE_ARRAY, [argId]], body([TermType.VAR, [argId]])],
+  ];
+}
+
 /** A query nested in another: the right side of a union, join or lookup, or a query in a value. */
 export interface SubQuery {
   buildTerm(): TermJson;
@@ -154,5 +176,19 @@ export class DecodingContext {
   /** A context that binds no argument and decodes nested queries as this one does. */
   public unbound(): DecodingContext {
     return new DecodingContext(this.decodeSubQuery);
+  }
+
+  /** Runs `body` with `bindings` added to this context's arguments, then restores the previous ones. */
+  public withArgs<T>(
+    bindings: Record<number, ArgumentProvider>,
+    body: () => T,
+  ): T {
+    const previous = this.args;
+    this.args = { ...previous, ...bindings };
+    try {
+      return body();
+    } finally {
+      this.args = previous;
+    }
   }
 }

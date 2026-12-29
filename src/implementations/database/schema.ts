@@ -10,14 +10,13 @@ import { Logger } from "../../utils/logger";
 import { executeTermJson } from "../../connection";
 import { IsWriteResult, validateWriteResult } from "../../write-result";
 import { IsExternal } from "../../config";
-import {
-  type ExternalTable,
-  RegisterExternalSchema,
-} from "./external-registration";
+import type { ExternalTable } from "./external-descriptor";
+import { RegisterExternalSchema } from "./external-registration";
 import { InitializeSchemaDatabase, retryWithBackoff } from "./initialize";
 import {
   assertNoUniqueIndexes,
   assertValidIndexNames,
+  buildInstanceScope,
   readsOwnField,
 } from "./indexes";
 import {
@@ -177,20 +176,6 @@ export function HasCrossInstanceIndex(
   );
 }
 
-export function GetIndex(
-  schemaId: string,
-  tableId: string,
-  indexId: string,
-  onlyIndex?: boolean,
-) {
-  const table = GetTable(schemaId, tableId);
-  if (Object.hasOwn(table.indexes, indexId)) {
-    return table.indexes[indexId];
-  }
-  assert(!onlyIndex);
-  return { fields: [indexId] };
-}
-
 /** The default instance (`""`) needs no `createInstance`; a named instance does. */
 export function IsValidInstance(schemaId: string, instanceId: string): boolean {
   return (
@@ -258,7 +243,7 @@ export async function LearnInstance(schemaId: string, instanceId: string) {
 }
 
 /** Throws unless `instanceId` is a string or undefined, whatever a JavaScript caller passed. */
-function assertInstanceIdText<Value>(
+export function assertInstanceIdText<Value>(
   instanceId: Value,
 ): asserts instanceId is Value & (string | undefined) {
   if (instanceId !== undefined && typeof instanceId !== "string") {
@@ -273,19 +258,13 @@ export async function CreateInstance(
   instanceId: string | undefined,
 ): Promise<string> {
   assertInstanceIdText(instanceId);
-  await WaitForSchemaReady(schemaId);
   const id = instanceId ?? "";
   await executeTermJson([
     TermType.INSERT,
     [registryOf(schemaId), { _id: id, [INSTANCE_REGISTRY_FIELD]: id }],
     { conflict: "replace" },
   ]);
-  let instances = existingInstances.get(schemaId);
-  if (!instances) {
-    instances = new Set<string>();
-    existingInstances.set(schemaId, instances);
-  }
-  instances.add(id);
+  existingInstances.get(schemaId)?.add(id);
   return id;
 }
 
@@ -298,7 +277,6 @@ export async function DestroyInstance(
   instanceId: string | undefined,
 ): Promise<void> {
   assertInstanceIdText(instanceId);
-  await WaitForSchemaReady(schemaId);
   const id = instanceId ?? "";
   const schema = GetSchema(schemaId);
   const db: TermJson = [TermType.DB, [schemaId]];
@@ -326,15 +304,12 @@ async function deleteInstanceRows(
   instanceId: string,
 ) {
   const table: TermJson = [TermType.TABLE, [db, tableName]];
-  const matching: TermJson = [
-    TermType.GET_ALL,
-    [table, instanceId],
-    { index: TENANT_ID_FIELD },
-  ];
-  await executeTermJson([TermType.DELETE, [matching]]);
+  await executeTermJson([
+    TermType.DELETE,
+    [buildInstanceScope(table, instanceId)],
+  ]);
 }
 
 export async function ListInstances(schemaId: string): Promise<string[]> {
-  await WaitForSchemaReady(schemaId);
   return [...(await readInstances(schemaId))].filter((id) => id !== "");
 }

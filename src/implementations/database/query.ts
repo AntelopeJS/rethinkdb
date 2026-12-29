@@ -121,9 +121,7 @@ const SCHEMA_STAGE_HANDLERS = new Map<string, SchemaStageHandler>([
 ]);
 
 export async function RunQuery(stages: QueryStage[]): Promise<any> {
-  assert(stages[0]?.stage === "schema", "Expected schema stage");
-  const schemaId = stages[0].options?.id;
-  assert(schemaId, "Unknown schema");
+  const schemaId = StageNamed(stages[0], "schema").options.id;
 
   if (IsIndexWait(stages)) {
     return WaitForSchemaReady(schemaId);
@@ -191,9 +189,7 @@ async function Opened(
 }
 
 async function Open(stages: QueryStage[]): Promise<OpenCursor> {
-  assert(stages[0]?.stage === "schema", "Expected schema stage");
-  const schemaId = stages[0].options?.id;
-  assert(schemaId, "Unknown schema");
+  StageNamed(stages[0], "schema");
   await WaitForSchemasOf(stages);
   const query = SelectionQuery.decode(stages, SelectionQuery.newContext());
   if (isWriteResult(query.resultType)) {
@@ -352,5 +348,3 @@ export async function CloseCursor(reqId: number) {
     entry.release?.();
   }
 }
-
-export { executeTermJson } from "../../connection";

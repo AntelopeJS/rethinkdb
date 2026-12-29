@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { Iterated } from "./iterated";
+
 interface Entry {
   _id: string;
   label: string;
@@ -12,14 +14,6 @@ const schema = new Schema<{ entries: Entry }>("test-cursor-writes", {
 
 function Entries() {
   return schema.instance().table("entries");
-}
-
-async function Iterated<T>(rows: AsyncIterable<T>): Promise<T[]> {
-  const read: T[] = [];
-  for await (const row of rows) {
-    read.push(row);
-  }
-  return read;
 }
 
 describe("A write read through a cursor", () => {

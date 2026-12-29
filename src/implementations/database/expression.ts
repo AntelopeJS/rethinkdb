@@ -8,8 +8,8 @@ import {
 } from "@antelopejs/interface-database/common";
 
 import {
-  allocateArgNumber,
   type DecodingContext,
+  Func,
   IsList,
   IsObject,
   IsText,
@@ -24,7 +24,6 @@ type StageHandler = (expr: ExpressionBuilder, ...args: any[]) => TermJson;
 interface ExpressionBuilder {
   value: TermJson;
   context: DecodingContext;
-  stage?: QueryStage;
 }
 
 const SIMPLE_STAGE_MAP = new Map<string, number>([
@@ -111,25 +110,16 @@ function DuringBound(bound: TermJson): TermJson {
 
 /** ReQL merges nested objects into each other, where the contract has each field of `other` replace the whole field. */
 export function ShallowMerge(value: TermJson, other: TermJson): TermJson {
-  const argId = allocateArgNumber();
-  const incoming: TermJson = [TermType.VAR, [argId]];
-  const kept: TermJson = [
-    TermType.WITHOUT,
-    [value, [TermType.ARGS, [[TermType.KEYS, [incoming]]]]],
-  ];
-  return [
-    TermType.FUNCALL,
+  return Bound(other, (incoming) => [
+    TermType.MERGE,
     [
       [
-        TermType.FUNC,
-        [
-          [TermType.MAKE_ARRAY, [argId]],
-          [TermType.MERGE, [kept, incoming]],
-        ],
+        TermType.WITHOUT,
+        [value, [TermType.ARGS, [[TermType.KEYS, [incoming]]]]],
       ],
-      other,
+      incoming,
     ],
-  ];
+  ]);
 }
 
 const ROW_IDENTITY_FIELDS = new Set([PRIMARY_KEY_FIELD, TENANT_ID_FIELD]);
@@ -152,31 +142,18 @@ export function ClearUndefined(document: TermJson): TermJson {
 
 /** ReQL filters keep everything but false and null, where the contract rejects a 0 too. */
 function FilterBody(body: TermJson | undefined): TermJson {
-  const argId = allocateArgNumber();
-  const result: TermJson = [TermType.VAR, [argId]];
-  return [
-    TermType.FUNCALL,
-    [
-      [
-        TermType.FUNC,
-        [
-          [TermType.MAKE_ARRAY, [argId]],
-          [TermType.AND, [result, [TermType.NE, [result, 0]]]],
-        ],
-      ],
-      body,
-    ],
-  ];
+  return Bound(body, (result) => [
+    TermType.AND,
+    [result, [TermType.NE, [result, 0]]],
+  ]);
 }
 
 /** What `body` makes of `value`, which the server computes once. */
-function Bound(value: TermJson, body: (bound: TermJson) => TermJson): TermJson {
-  const argId = allocateArgNumber();
-  const func = [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [argId]], body([TermType.VAR, [argId]])],
-  ];
-  return [TermType.FUNCALL, [func, value]];
+function Bound(
+  value: TermJson | undefined,
+  body: (bound: TermJson) => TermJson,
+): TermJson {
+  return [TermType.FUNCALL, [Func(body), value]];
 }
 
 function BinaryByte(byte: number): TermJson {
@@ -187,18 +164,17 @@ function BinaryByte(byte: number): TermJson {
 /** The bytes of `text` that start a codepoint in UTF-8: all but those from 0x80 to 0xBF. */
 function CountStartingBytes(text: TermJson): TermJson {
   return Bound([TermType.COERCE_TO, [text, "BINARY"]], (bytes) => {
-    const argId = allocateArgNumber();
-    const index: TermJson = [TermType.VAR, [argId]];
-    const byte = [TermType.SLICE, [bytes, index, [TermType.ADD, [index, 1]]]];
-    const isStart = [
-      TermType.OR,
-      [
-        [TermType.LT, [byte, BinaryByte(0x80)]],
-        [TermType.GE, [byte, BinaryByte(0xc0)]],
-      ],
-    ];
+    const starts = Func((index) => {
+      const byte = [TermType.SLICE, [bytes, index, [TermType.ADD, [index, 1]]]];
+      return [
+        TermType.OR,
+        [
+          [TermType.LT, [byte, BinaryByte(0x80)]],
+          [TermType.GE, [byte, BinaryByte(0xc0)]],
+        ],
+      ];
+    });
     const indexes = [TermType.RANGE, [[TermType.COUNT, [bytes]]]];
-    const starts = [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], isStart]];
     return [TermType.COUNT, [[TermType.FILTER, [indexes, starts]]]];
   });
 }
@@ -231,10 +207,8 @@ const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
     "arg",
     (expr, num: number) => {
       const provider = expr.context.args[num];
-      if (provider) {
-        return provider([{ stage: "arg", args: [num] }]);
-      }
-      return [TermType.VAR, [num]];
+      assert(provider, "Unknown arg used");
+      return provider([{ stage: "arg", args: [num] }]);
     },
   ],
   ["constant", (_expr, constant: TermJson) => constant],
@@ -245,50 +219,18 @@ const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
       [expr.value, timezone],
     ],
   ],
-  [
-    "str_split",
-    (expr) => {
-      const { options } = StageNamed(expr.stage, "str_split");
-      const sep = options?.separator ?? " ";
-      const result: TermJson = [TermType.SPLIT, [expr.value, sep]];
-      if (options?.maxSplits) {
-        return [TermType.SLICE, [result, 0, options.maxSplits]];
-      }
-      return result;
-    },
-  ],
   ["str_len", (expr) => Bound(expr.value, CountCodepoints)],
   [
     "str_match",
-    (expr, regex: TermJson) => {
-      const argId = allocateArgNumber();
-      return [
-        TermType.FUNCALL,
+    (expr, regex: TermJson) =>
+      Bound(expr.value, (value) => [
+        TermType.BRANCH,
         [
-          [
-            TermType.FUNC,
-            [
-              [TermType.MAKE_ARRAY, [argId]],
-              [
-                TermType.BRANCH,
-                [
-                  [
-                    TermType.EQ,
-                    [[TermType.TYPE_OF, [[TermType.VAR, [argId]]]], "STRING"],
-                  ],
-                  [
-                    TermType.NE,
-                    [[TermType.MATCH, [[TermType.VAR, [argId]], regex]], null],
-                  ],
-                  false,
-                ],
-              ],
-            ],
-          ],
-          expr.value,
+          [TermType.EQ, [[TermType.TYPE_OF, [value]], "STRING"]],
+          [TermType.NE, [[TermType.MATCH, [value, regex]], null]],
+          false,
         ],
-      ];
-    },
+      ]),
   ],
   [
     "obj_merge",
@@ -342,6 +284,18 @@ export function IsLiteralMatch(stage: QueryStage | undefined): boolean {
 
 const FUNC_STAGE_MAP = new Map<string, FuncStageHandler>([
   [
+    "str_split",
+    (expr, stage) => {
+      const { options } = StageNamed(stage, "str_split");
+      const sep = options?.separator ?? " ";
+      const result: TermJson = [TermType.SPLIT, [expr.value, sep]];
+      if (options?.maxSplits) {
+        return [TermType.SLICE, [result, 0, options.maxSplits]];
+      }
+      return result;
+    },
+  ],
+  [
     "obj_has",
     (expr, stage) => {
       const [fields] = StageNamed(stage, "obj_has").args;
@@ -352,12 +306,12 @@ const FUNC_STAGE_MAP = new Map<string, FuncStageHandler>([
     "arr_filter",
     (expr, stage) => {
       const [func] = StageNamed(stage, "arr_filter").args;
-      const argId = allocateArgNumber();
-      const row: TermJson = [TermType.VAR, [argId]];
-      const body = FilterBody(DecodeFunction(func, expr.context, [row]));
       return [
         TermType.FILTER,
-        [expr.value, [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], body]]],
+        [
+          expr.value,
+          Func((row) => FilterBody(DecodeFunction(func, expr.context, [row]))),
+        ],
       ];
     },
   ],
@@ -365,37 +319,24 @@ const FUNC_STAGE_MAP = new Map<string, FuncStageHandler>([
     "arr_map",
     (expr, stage) => {
       const [func] = StageNamed(stage, "arr_map").args;
-      const argId = allocateArgNumber();
-      const row: TermJson = [TermType.VAR, [argId]];
-      const body = DecodeFunction(func, expr.context, [row]);
       return [
         TermType.MAP,
-        [expr.value, [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], body]]],
+        [expr.value, Func((row) => DecodeFunction(func, expr.context, [row]))],
       ];
     },
   ],
 ]);
 
-function applySimpleStage(
-  prev: TermJson,
-  termType: number,
-  args: (TermJson | undefined)[],
-): TermJson {
-  if (args.length === 0) {
-    return [termType, [prev]];
-  }
-  return [termType, [prev, ...args]];
-}
-
 function decodeExpression(
   stages: QueryStage[],
   context: DecodingContext,
-  startValue: TermJson = [TermType.IMPLICIT_VAR],
 ): TermJson {
-  const builder: ExpressionBuilder = { value: startValue, context };
+  const builder: ExpressionBuilder = {
+    value: [TermType.IMPLICIT_VAR],
+    context,
+  };
 
   for (const stage of stages) {
-    builder.stage = stage;
     const funcHandler = FUNC_STAGE_MAP.get(stage.stage);
     if (funcHandler) {
       builder.value = funcHandler(builder, stage);
@@ -404,7 +345,7 @@ function decodeExpression(
     const decodedArgs = stage.args.map((arg) => DecodeOperand(arg, context));
     const simpleType = SIMPLE_STAGE_MAP.get(stage.stage);
     if (simpleType !== undefined) {
-      builder.value = applySimpleStage(builder.value, simpleType, decodedArgs);
+      builder.value = [simpleType, [builder.value, ...decodedArgs]];
       continue;
     }
     const complexHandler = COMPLEX_STAGE_MAP.get(stage.stage);
@@ -415,7 +356,6 @@ function decodeExpression(
     throw new Error(`Unimplemented expression stage: ${stage.stage}`);
   }
 
-  delete builder.stage;
   return builder.value;
 }
 
@@ -491,19 +431,8 @@ export function DecodeFunction(
   argTerms: TermJson[],
 ): TermJson | undefined {
   const [argNumbers] = func.args;
-  const oldArgs: DecodingContext["args"] = {};
-  for (let i = 0; i < argNumbers.length; ++i) {
-    oldArgs[argNumbers[i]] = context.args[argNumbers[i]];
-    const argTerm = argTerms[i];
-    context.args[argNumbers[i]] = () => argTerm;
-  }
-  const val = DecodeOperand(func.args[1], context);
-  for (let i = 0; i < argNumbers.length; ++i) {
-    if (oldArgs[argNumbers[i]] !== undefined) {
-      context.args[argNumbers[i]] = oldArgs[argNumbers[i]];
-    } else {
-      delete context.args[argNumbers[i]];
-    }
-  }
-  return val;
+  const bindings = Object.fromEntries(
+    argNumbers.map((num, index) => [num, () => argTerms[index]]),
+  );
+  return context.withArgs(bindings, () => DecodeOperand(func.args[1], context));
 }

@@ -15,12 +15,7 @@ import {
 import { WithoutInstance } from "./instance-writes";
 import { FindIndex } from "./schema";
 import type { SelectionQuery } from "./selection";
-import {
-  allocateArgNumber,
-  DistinctKeys,
-  type QueryStage,
-  StageNamed,
-} from "./utils";
+import { DistinctKeys, Func, type QueryStage, StageNamed } from "./utils";
 
 type SelectionStageHandler = (query: SelectionQuery, stage: QueryStage) => void;
 
@@ -56,16 +51,17 @@ function SelectOnce(
   );
 }
 
-const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
+/** The handler of each key selection or write stage. */
+export const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
   [
     "get",
     (query, stage) => {
       const [rawKey] = StageNamed(stage, "get").args;
-      const key = DecodeValue(rawKey, query.getContext());
+      const key = DecodeValue(rawKey, query.context);
       if (query.external) {
         query.resultType = "selection";
         query.singleElement = true;
-        query.setTerm(query.external.get(key));
+        query.term = query.external.get(key);
         return;
       }
       query.setGet(key);
@@ -79,20 +75,13 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         options,
       } = StageNamed(stage, "getAll");
       query.resultType = "selection";
-      const context = query.getContext();
       const keys = Array.isArray(rawKeys)
-        ? rawKeys.map((k) => DecodeValue(k, context))
-        : [DecodeValue(rawKeys, context)];
-      if (query.external) {
-        query.setTerm(
-          query.external.getAll(query.schemaId, options?.index, keys),
-        );
-        return;
-      }
+        ? rawKeys.map((k) => DecodeValue(k, query.context))
+        : [DecodeValue(rawKeys, query.context)];
       const read: IndexedRead = {
         lookup: (source, target) => [
           TermType.GET_ALL,
-          [source, ...DistinctKeys(keys).map(target.key)],
+          [source, ...DistinctKeys(keys.map(target.key))],
           indexOptions(target.index),
         ],
         matches: (value) => [
@@ -100,7 +89,9 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           [[TermType.MAKE_ARRAY, keys], value],
         ],
       };
-      query.setTerm(SelectOnce(query, options?.index, read));
+      query.term = query.external
+        ? query.external.select(options?.index, read)
+        : SelectOnce(query, options?.index, read);
     },
   ],
   [
@@ -111,14 +102,8 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         options,
       } = StageNamed(stage, "between");
       query.resultType = "selection";
-      const low = DecodeValue(rawLow, query.getContext());
-      const high = DecodeValue(rawHigh, query.getContext());
-      if (query.external) {
-        query.setTerm(
-          query.external.between(query.schemaId, options?.index, low, high),
-        );
-        return;
-      }
+      const low = DecodeValue(rawLow, query.context);
+      const high = DecodeValue(rawHigh, query.context);
       const read: IndexedRead = {
         lookup: (source, target) => [
           TermType.BETWEEN,
@@ -133,11 +118,12 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           ],
         ],
       };
-      query.setTerm(
-        [low, high].some(HoldsNull)
+      const hasNull = [low, high].some(HoldsNull);
+      query.term = query.external
+        ? query.external.select(options?.index, read, !hasNull)
+        : hasNull
           ? query.selectByScan(options.index, read)
-          : SelectOnce(query, options?.index, read),
-      );
+          : SelectOnce(query, options?.index, read);
     },
   ],
   [
@@ -148,19 +134,17 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         options,
       } = StageNamed(stage, "insert");
       query.resultType = "insert";
-      const context = query.getContext().unbound();
+      const context = query.context.unbound();
       const decode = (document: WriteDocument) => {
         const decoded = DecodeValue(document, context);
         return options?.conflict === "update"
           ? ClearUndefined(decoded)
           : decoded;
       };
-      query.setNewValue(
-        Array.isArray(documents)
-          ? [TermType.MAKE_ARRAY, documents.map(decode)]
-          : decode(documents),
-      );
-      query.setConflictMode(options?.conflict);
+      query.newValue = Array.isArray(documents)
+        ? [TermType.MAKE_ARRAY, documents.map(decode)]
+        : decode(documents);
+      query.conflictMode = options?.conflict;
       query.setInsertRawArgs(documents);
     },
   ],
@@ -174,15 +158,12 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
           throw query.external.mapperRefusal();
         }
         const [updater] = update.args;
-        const argId = allocateArgNumber();
-        const docVar: TermJson = [TermType.VAR, [argId]];
-        const body = DecodeFunction(updater, query.getContext().unbound(), [
-          docVar,
-        ]);
-        query.setNewValue([
-          TermType.FUNC,
-          [[TermType.MAKE_ARRAY, [argId]], updateChanges(query, body ?? null)],
-        ]);
+        query.newValue = Func((docVar) =>
+          updateChanges(
+            query,
+            DecodeFunction(updater, query.context.unbound(), [docVar]) ?? null,
+          ),
+        );
         return;
       }
       const [document] = update.args;
@@ -190,8 +171,8 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         query.setInsertRawArgs(document);
         return;
       }
-      const changes = DecodeValue(document, query.getContext().unbound());
-      query.setNewValue(updateChanges(query, changes));
+      const changes = DecodeValue(document, query.context.unbound());
+      query.newValue = updateChanges(query, changes);
     },
   ],
   [
@@ -200,7 +181,7 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
       const [document] = StageNamed(stage, "replace").args;
       query.resultType = "replace";
       query.setInsertRawArgs(document);
-      query.setNewValue(DecodeValue(document, query.getContext().unbound()));
+      query.newValue = DecodeValue(document, query.context.unbound());
     },
   ],
   [
@@ -210,10 +191,3 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
     },
   ],
 ]);
-
-/** The handler of a key selection or write stage; undefined for any other stage. */
-export function SelectionStageHandlerOf(
-  name: string,
-): SelectionStageHandler | undefined {
-  return SELECTION_STAGES.get(name);
-}

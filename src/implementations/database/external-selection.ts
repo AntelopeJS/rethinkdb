@@ -8,21 +8,22 @@ import { ExternalDatabaseName, GetOptions } from "../../config";
 import type { ExternalTable, KeyClass } from "./external-descriptor";
 import { SortedPage } from "./external-page";
 import {
-  Func,
+  Field,
   KeyExpression,
   KeyValue,
   Normalized,
   SafeRowPredicate,
   StoredRowPredicate,
 } from "./external-read";
-import { HoldsNull } from "./indexes";
+import type { IndexedRead } from "./indexes";
 import { IsOnlyCounted } from "./instance-sort";
 import { InKeyOrder } from "./key-order";
 import { FindIndex, GetExternalTable } from "./schema";
 import {
-  DistinctKeys,
   type DecodingContext,
+  Func,
   GetAllKeys,
+  IsOfType,
   IsText,
   IsTextList,
   LookupKeys,
@@ -73,16 +74,6 @@ function IsPrimaryText(key: TermJson): TermJson {
           PRIMARY_KEY_BYTES,
         ],
       ],
-    ],
-  ];
-}
-
-function IsOfType(value: TermJson, types: string[]): TermJson {
-  return [
-    TermType.CONTAINS,
-    [
-      [TermType.MAKE_ARRAY, types],
-      [TermType.TYPE_OF, [value]],
     ],
   ];
 }
@@ -239,17 +230,7 @@ export class ExternalReads {
     const entry = declared?.multi
       ? (value: TermJson): TermJson => [
           TermType.CONTAINS,
-          [
-            [
-              TermType.BRANCH,
-              [
-                [TermType.EQ, [[TermType.TYPE_OF, [value]], "ARRAY"]],
-                value,
-                [TermType.MAKE_ARRAY, [value]],
-              ],
-            ],
-            Func(matches),
-          ],
+          [LookupKeys(value), Func(matches)],
         ]
       : matches;
     const value = (row: TermJson): TermJson =>
@@ -280,58 +261,30 @@ export class ExternalReads {
     return GetAllKeys(this.tableTerm(), ids);
   }
 
-  public getAll(
-    schemaId: string,
+  public select(
     index: string | undefined,
-    keys: TermJson[],
+    read: IndexedRead,
+    allowSecondaryIndex = true,
   ): TermJson {
     if (this.isPrimary(index)) {
       const key = this.requireKey();
-      const stored = keys.map((value) => KeyTerm(key, value));
-      return [TermType.GET_ALL, [this.tableTerm(), ...DistinctKeys(stored)]];
+      return read.lookup(this.tableTerm(), {
+        key: (value) => KeyTerm(key, value),
+      });
     }
-    const native = this.nativeIndex(schemaId, String(index));
+    const native = allowSecondaryIndex
+      ? this.nativeIndex(this.schemaId, String(index))
+      : undefined;
     if (native) {
-      return this.once(native, [
-        TermType.GET_ALL,
-        [this.tableTerm(), ...DistinctKeys(keys)],
-        { index: native },
-      ]);
+      return this.once(
+        native,
+        read.lookup(this.tableTerm(), {
+          index: native,
+          key: (value) => value,
+        }),
+      );
     }
-    return this.filtered(schemaId, String(index), (value) => [
-      TermType.CONTAINS,
-      [[TermType.MAKE_ARRAY, keys], value],
-    ]);
-  }
-
-  public between(
-    schemaId: string,
-    index: string | undefined,
-    low: TermJson,
-    high: TermJson,
-  ): TermJson {
-    if (this.isPrimary(index)) {
-      const key = this.requireKey();
-      return [
-        TermType.BETWEEN,
-        [this.tableTerm(), KeyTerm(key, low), KeyTerm(key, high)],
-      ];
-    }
-    const native = this.nativeIndex(schemaId, String(index));
-    if (native && ![low, high].some(HoldsNull)) {
-      return this.once(native, [
-        TermType.BETWEEN,
-        [this.tableTerm(), low, high],
-        { index: native },
-      ]);
-    }
-    return this.filtered(schemaId, String(index), (value) => [
-      TermType.AND,
-      [
-        [TermType.GE, [value, low]],
-        [TermType.LT, [value, high]],
-      ],
-    ]);
+    return this.filtered(this.schemaId, String(index), read.matches);
   }
 
   /**
@@ -387,13 +340,7 @@ export class ExternalReads {
         term,
         Func((row) => [
           TermType.OR,
-          fields.map((field) => [
-            TermType.EQ,
-            [
-              [TermType.DEFAULT, [[TermType.BRACKET, [row, field]], null]],
-              null,
-            ],
-          ]),
+          fields.map((field) => [TermType.EQ, [Field(row, field), null]]),
         ]),
       ],
     ];

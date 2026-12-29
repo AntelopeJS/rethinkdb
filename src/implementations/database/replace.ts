@@ -2,9 +2,8 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { IsWriteResult, validateWriteResult } from "../../write-result";
-import { Func } from "./external-read";
 import { ExecuteWrite, type WriteTarget } from "./schema";
-import { PRIMARY_KEY_FIELD, TENANT_ID_FIELD } from "./utils";
+import { Func, PRIMARY_KEY_FIELD, TENANT_ID_FIELD } from "./utils";
 
 /**
  * Replaces each row of `target` by `document`, a term, in the same instance and under the row's own

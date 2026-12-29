@@ -48,21 +48,17 @@ describe("an atomicMutation stage a caller writes by hand, past the contract", (
     await schema.destroyInstance("owner").run();
   });
 
-  it("refuses options before sending", async () => {
+  it("refuses options or missing arguments before sending", async () => {
     const sent = spySchemaExecution();
-    await assert.rejects(
-      RunQuery([...PREFIX, { ...TERMINAL, options: {} }]),
-      /Atomic mutation requires one key and request without options/,
-    );
-    assert.equal(sent(), 0);
-  });
-
-  it("refuses a stage without its key and request before sending", async () => {
-    const sent = spySchemaExecution();
-    await assert.rejects(
-      RunQuery([...PREFIX, { ...TERMINAL, args: [] }]),
-      /Atomic mutation requires one key and request without options/,
-    );
+    for (const stage of [
+      { ...TERMINAL, options: {} },
+      { ...TERMINAL, args: [] },
+    ]) {
+      await assert.rejects(
+        RunQuery([...PREFIX, stage]),
+        /Atomic mutation requires one key and request without options/,
+      );
+    }
     assert.equal(sent(), 0);
   });
 });

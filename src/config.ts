@@ -62,7 +62,6 @@ const DEFAULT_MODE: Mode = "owned";
 const MODES: readonly Mode[] = ["owned", "external"];
 const URL_PROTOCOL = "rethinkdb:";
 const DEFAULT_PORT = 28015;
-const SMALLEST_POSITIVE_INTEGER = 1;
 const POOL_DEFAULTS: RPoolConnectionOptions = {
   pool: true,
   cursor: false,
@@ -138,16 +137,13 @@ function ExternalDatabase(
   return parsed.database;
 }
 
-function PositiveSafeInteger(
-  option: string,
-  supplied: number | undefined,
-): number | undefined {
+function StatementTimeout(supplied: number | undefined): number | undefined {
   if (supplied === undefined) {
     return undefined;
   }
-  if (!Number.isSafeInteger(supplied) || supplied < SMALLEST_POSITIVE_INTEGER) {
+  if (!Number.isSafeInteger(supplied) || supplied < 1) {
     throw new Error(
-      `${option} must be a positive safe integer, received ${supplied}`,
+      `statementTimeoutMs must be a positive safe integer, received ${supplied}`,
     );
   }
   return supplied;
@@ -175,10 +171,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     pool,
     connection: pool ? undefined : options?.connection,
     database,
-    statementTimeoutMs: PositiveSafeInteger(
-      "statementTimeoutMs",
-      options?.statementTimeoutMs,
-    ),
+    statementTimeoutMs: StatementTimeout(options?.statementTimeoutMs),
     catalog: options?.catalog ?? {},
   };
   return resolved;

@@ -2,9 +2,13 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { DecodeOperand, DecodeValue } from "./expression";
-import { Func } from "./external-read";
 import type { StreamTable } from "./stream";
-import { type DecodingContext, type QueryStage, StageNamed } from "./utils";
+import {
+  type DecodingContext,
+  Func,
+  type QueryStage,
+  StageNamed,
+} from "./utils";
 
 /** `body` applied to the one row of `prev`, or to each element of the stream it answers. */
 function perRow(

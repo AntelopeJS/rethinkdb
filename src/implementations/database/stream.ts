@@ -1,7 +1,7 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
-import { FindIndex, GetIndex, HasCrossInstanceIndex } from "./schema";
+import { FindIndex, HasCrossInstanceIndex } from "./schema";
 import {
   buildGroupKey,
   buildIndexScanValues,
@@ -17,6 +17,7 @@ import { FiltersBeforeSort } from "./sort-filters";
 import {
   allocateArgNumber,
   type DecodingContext,
+  Func,
   IsListTerm,
   IsTableTerm,
   LookupKeys,
@@ -125,19 +126,13 @@ function handleChanges(prev: TermJson): TermJson {
   return [TermType.CHANGES, [Interleaved(prev)]];
 }
 
-function rowFunction(body: (row: TermJson) => TermJson | undefined): TermJson {
-  const argId = allocateArgNumber();
-  const row: TermJson = [TermType.VAR, [argId]];
-  return [TermType.FUNC, [[TermType.MAKE_ARRAY, [argId]], body(row)]];
-}
-
 function handleMap(
   prev: TermJson,
   stage: QueryStage,
   context: DecodingContext,
 ): TermJson {
   const [func] = StageNamed(stage, "map").args;
-  const mapper = rowFunction((row) => DecodeFunction(func, context, [row]));
+  const mapper = Func((row) => DecodeFunction(func, context, [row]));
   return [TermType.MAP, [prev, mapper]];
 }
 
@@ -155,7 +150,7 @@ function unlessNull(
   term: TermJson,
   body: (value: TermJson) => TermJson | undefined,
 ): TermJson {
-  const present = rowFunction((value) => [
+  const present = Func((value) => [
     TermType.BRANCH,
     [[TermType.EQ, [value, null]], null, body(value)],
   ]);
@@ -168,7 +163,7 @@ function handleFilter(
   context: DecodingContext,
 ): TermJson {
   const [func] = StageNamed(stage, "filter").args;
-  const predicate = rowFunction((row) => DecodeFunction(func, context, [row]));
+  const predicate = Func((row) => DecodeFunction(func, context, [row]));
   return [TermType.FILTER, [prev, predicate]];
 }
 
@@ -236,18 +231,13 @@ function handleJoin(
 
   const joinResult: TermJson = [joinType, [prev, rightTerm, predicateTerm]];
 
-  const mapArgId = allocateArgNumber();
-  const mapRow: TermJson = [TermType.VAR, [mapArgId]];
-  const leftAccess: TermJson = [TermType.BRACKET, [mapRow, "left"]];
-  const rightAccess: TermJson = innerOnly
-    ? [TermType.BRACKET, [mapRow, "right"]]
-    : [TermType.DEFAULT, [[TermType.BRACKET, [mapRow, "right"]], null]];
-
-  const mapBody = DecodeFunction(mapper, context, [leftAccess, rightAccess]);
-  const mapperTerm: TermJson = [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [mapArgId]], mapBody],
-  ];
+  const mapperTerm = Func((mapRow) => {
+    const leftAccess: TermJson = [TermType.BRACKET, [mapRow, "left"]];
+    const rightAccess: TermJson = innerOnly
+      ? [TermType.BRACKET, [mapRow, "right"]]
+      : [TermType.DEFAULT, [[TermType.BRACKET, [mapRow, "right"]], null]];
+    return DecodeFunction(mapper, context, [leftAccess, rightAccess]);
+  });
 
   return [TermType.MAP, [joinResult, mapperTerm]];
 }
@@ -264,51 +254,36 @@ function handleLookup(
   const rightQuery = context.subQuery(rightStages);
   const { localKey, otherKey } = lookup.options;
 
-  const mapArgId = allocateArgNumber();
-  const row: TermJson = [TermType.VAR, [mapArgId]];
-  const localField: TermJson = [
-    TermType.DEFAULT,
-    [[TermType.BRACKET, [row, localKey]], null],
-  ];
-
-  const lookupResult =
-    rightQuery.externalLookup(otherKey, localField) ??
-    rightQuery.indexedLookup(otherKey, localField) ??
-    PluckedLookup(rightStages, otherKey, localField, context) ??
-    buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
-  const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
-
-  const branchResult: TermJson = [
-    TermType.BRANCH,
-    [
-      [TermType.EQ, [localField, null]],
-      null,
-      IsListTerm(localField),
-      coerced,
-      [TermType.DEFAULT, [[TermType.NTH, [lookupResult, 0]], null]],
-    ],
-  ];
-
-  const merged: TermJson = [
-    TermType.MERGE,
-    [row, { [localKey]: [TermType.LITERAL, [branchResult]] }],
-  ];
-
-  if (singleElement) {
-    const found: TermJson = [
+  const mergeRow = (row: TermJson): TermJson => {
+    const localField: TermJson = [
+      TermType.DEFAULT,
+      [[TermType.BRACKET, [row, localKey]], null],
+    ];
+    const lookupResult =
+      rightQuery.externalLookup(otherKey, localField) ??
+      rightQuery.indexedLookup(otherKey, localField) ??
+      PluckedLookup(rightStages, otherKey, localField, context) ??
+      buildFieldLookup(rightQuery.buildTerm(), otherKey, localField);
+    const coerced: TermJson = [TermType.COERCE_TO, [lookupResult, "array"]];
+    const branchResult: TermJson = [
       TermType.BRANCH,
-      [[TermType.EQ, [row, null]], null, merged],
+      [
+        [TermType.EQ, [localField, null]],
+        null,
+        IsListTerm(localField),
+        coerced,
+        [TermType.DEFAULT, [[TermType.NTH, [lookupResult, 0]], null]],
+      ],
     ];
     return [
-      TermType.FUNCALL,
-      [[TermType.FUNC, [[TermType.MAKE_ARRAY, [mapArgId]], found]], prev],
+      TermType.MERGE,
+      [row, { [localKey]: [TermType.LITERAL, [branchResult]] }],
     ];
-  } else {
-    return [
-      TermType.MAP,
-      [prev, [TermType.FUNC, [[TermType.MAKE_ARRAY, [mapArgId]], merged]]],
-    ];
-  }
+  };
+
+  return singleElement
+    ? unlessNull(prev, mergeRow)
+    : [TermType.MAP, [prev, Func(mergeRow)]];
 }
 
 /** The rows of `rightTerm` whose field `otherKey` holds one of the keys in `localField`. */
@@ -318,7 +293,7 @@ function buildFieldLookup(
   localField: TermJson,
 ): TermJson {
   const keys = LookupKeys(localField);
-  const predicate = rowFunction((row) => [
+  const predicate = Func((row) => [
     TermType.CONTAINS,
     [keys, ReadPath(row, otherKey)],
   ]);
@@ -333,39 +308,22 @@ function handleGroup(
 ): TermJson {
   const group = StageNamed(stage, "group");
   const { index } = group.options;
-  const definition = GetIndex(table.schemaId, table.tableName, index);
+  const definition = FindIndex(table.schemaId, table.tableName, index) ?? {};
   const [func] = group.args;
   const [argNumbers] = func.args;
 
-  const mapArgId = allocateArgNumber();
-  const row: TermJson = [TermType.VAR, [mapArgId]];
-  const reductionAccess: TermJson = [TermType.BRACKET, [row, "reduction"]];
-  const groupAccess: TermJson = [TermType.BRACKET, [row, "group"]];
-
-  const oldArgs0 = context.args[argNumbers[0]];
-  const oldArgs1 = context.args[argNumbers[1]];
-
-  context.args[argNumbers[0]] = (subQuery: QueryStage[]) =>
-    applyStreamStages(reductionAccess, subQuery, context, table).term;
-  context.args[argNumbers[1]] = () => groupAccess;
-
-  const body = DecodeOperand(func.args[1], context);
-
-  if (oldArgs0 !== undefined) {
-    context.args[argNumbers[0]] = oldArgs0;
-  } else {
-    delete context.args[argNumbers[0]];
-  }
-  if (oldArgs1 !== undefined) {
-    context.args[argNumbers[1]] = oldArgs1;
-  } else {
-    delete context.args[argNumbers[1]];
-  }
-
-  const mapperFunc: TermJson = [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [mapArgId]], body],
-  ];
+  const mapperFunc = Func((row) => {
+    const reductionAccess: TermJson = [TermType.BRACKET, [row, "reduction"]];
+    const groupAccess: TermJson = [TermType.BRACKET, [row, "group"]];
+    return context.withArgs(
+      {
+        [argNumbers[0]]: (subQuery: QueryStage[]) =>
+          applyStreamStages(reductionAccess, subQuery, context, table).term,
+        [argNumbers[1]]: () => groupAccess,
+      },
+      () => DecodeOperand(func.args[1], context),
+    );
+  });
 
   const grouped: TermJson = [
     TermType.GROUP,

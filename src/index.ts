@@ -1,4 +1,3 @@
-import "reflect-metadata";
 import { ImplementInterface } from "@antelopejs/interface-core";
 
 import { IsExternal, type Options, SetOptions } from "./config";
@@ -40,10 +39,6 @@ export async function construct(options?: Options) {
     await import("./implementations/catalog"),
   );
 }
-
-export async function start() {}
-
-export function stop() {}
 
 export function destroy() {
   Disconnect();

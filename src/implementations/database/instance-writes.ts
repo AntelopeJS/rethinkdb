@@ -5,10 +5,10 @@ import type { WriteDocument } from "@antelopejs/interface-database/common";
 
 import { IsWriteResult, validateWriteResult } from "../../write-result";
 import { ShallowMerge } from "./expression";
-import { Func } from "./external-read";
 import { ExecuteWrite, type WriteTarget } from "./schema";
 import {
   allocateArgNumber,
+  Func,
   IsList,
   IsTextList,
   PRIMARY_KEY_FIELD,

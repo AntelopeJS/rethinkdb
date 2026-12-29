@@ -31,10 +31,10 @@ describe("stage names inherited from Object.prototype", () => {
     for (const name of ["nope", ...INHERITED_NAMES]) {
       assert.throws(
         () =>
-          SelectionQuery.buildTermJson(
+          SelectionQuery.decode(
             [...PREFIX, { stage: name, args: [] }],
             SelectionQuery.newContext(),
-          ),
+          ).buildTerm(),
         { message: `Unimplemented stream stage: ${name}` },
       );
     }
@@ -48,7 +48,11 @@ describe("stage names inherited from Object.prototype", () => {
         .map((row) => new ValueProxy({ stage: name, args: [] }, row.key("a")))
         .build();
       assert.throws(
-        () => SelectionQuery.buildTermJson(stages, SelectionQuery.newContext()),
+        () =>
+          SelectionQuery.decode(
+            stages,
+            SelectionQuery.newContext(),
+          ).buildTerm(),
         { message: `Unimplemented expression stage: ${name}` },
       );
     }
