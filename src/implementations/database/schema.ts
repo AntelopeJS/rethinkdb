@@ -203,6 +203,13 @@ export interface WriteTarget {
   tenantId?: string;
 }
 
+function isUnregisteredTerm(schemaId: string, instanceId: string): TermJson {
+  return [
+    TermType.EQ,
+    [[TermType.GET, [registryOf(schemaId), instanceId]], null],
+  ];
+}
+
 /**
  * Runs `write`, a term that never answers null, and throws when it reports row errors. A write in a
  * named instance reads the registry in the same request, and is refused once another process
@@ -215,10 +222,9 @@ export async function ExecuteWrite(
   if (!tenantId) {
     return executeTermJson(write);
   }
-  const registered: TermJson = [TermType.GET, [registryOf(schemaId), tenantId]];
   const answer: unknown = await executeTermJson([
     TermType.BRANCH,
-    [[TermType.EQ, [registered, null]], null, write],
+    [isUnregisteredTerm(schemaId, tenantId), null, write],
   ]);
   if (answer === null) {
     existingInstances.get(schemaId)?.delete(tenantId);
@@ -270,7 +276,8 @@ export async function CreateInstance(
 
 /**
  * Deletes the rows of the instance, then its registry row, from which on every process refuses its
- * writes, then the rows written in between.
+ * writes, then the rows written in between, unless the instance is registered again by then. The
+ * server reads the registry and deletes in two steps: an instance created between them can lose rows.
  */
 export async function DestroyInstance(
   schemaId: string,
@@ -278,36 +285,30 @@ export async function DestroyInstance(
 ): Promise<void> {
   assertInstanceIdText(instanceId);
   const id = instanceId ?? "";
-  const schema = GetSchema(schemaId);
   const db: TermJson = [TermType.DB, [schemaId]];
+  const deletes = Object.keys(GetSchema(schemaId)).map(
+    (tableName): TermJson => [
+      TermType.DELETE,
+      [buildInstanceScope([TermType.TABLE, [db, tableName]], id)],
+    ],
+  );
 
-  const deleteRows = () =>
-    Promise.all(
-      Object.keys(schema).map((tableName) =>
-        deleteInstanceRows(db, tableName, id),
-      ),
-    );
-
-  await deleteRows();
+  await Promise.all(deletes.map((deletion) => executeTermJson(deletion)));
   await executeTermJson([
     TermType.DELETE,
     [[TermType.GET, [registryOf(schemaId), id]]],
   ]);
-  await deleteRows();
+  await Promise.all(
+    deletes.map(async (deletion) => {
+      const answer: unknown = await executeTermJson([
+        TermType.BRANCH,
+        [isUnregisteredTerm(schemaId, id), deletion, null],
+      ]);
+      validateWriteResult(deletion, IsWriteResult(answer) ? answer : undefined);
+    }),
+  );
 
   existingInstances.get(schemaId)?.delete(id);
-}
-
-async function deleteInstanceRows(
-  db: TermJson,
-  tableName: string,
-  instanceId: string,
-) {
-  const table: TermJson = [TermType.TABLE, [db, tableName]];
-  await executeTermJson([
-    TermType.DELETE,
-    [buildInstanceScope(table, instanceId)],
-  ]);
 }
 
 export async function ListInstances(schemaId: string): Promise<string[]> {
