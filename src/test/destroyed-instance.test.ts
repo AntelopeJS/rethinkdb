@@ -8,7 +8,6 @@ import { MasterConnectionPool } from "rethinkdb-ts/lib/connection/master-pool";
 import type { Query } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 import { RunQuery } from "@antelopejs/interface-rethinkdb";
-import { TermType } from "rethinkdb-ts/lib/proto/enums";
 
 interface NoteRecord {
   _id: string;
@@ -77,6 +76,29 @@ async function destroyFromAnotherProcess() {
   await promisify(execFile)(process.execPath, [script, SCHEMA_ID, INSTANCE_ID]);
 }
 
+function beforeNthRequestOn(
+  tableName: string,
+  nth: number,
+  act: () => Promise<void>,
+) {
+  const pool: QueryQueue = MasterConnectionPool.prototype;
+  const { queue } = pool;
+  let count = 0;
+  mock.method(
+    pool,
+    "queue",
+    async function (
+      this: MasterConnectionPool,
+      ...[term, options]: Parameters<Queue>
+    ) {
+      if (JSON.stringify(term).includes(`"${tableName}"`) && ++count === nth) {
+        await act();
+      }
+      return queue.call(this, term, options);
+    },
+  );
+}
+
 describe("An instance this process used and another process destroyed", () => {
   beforeEach(async () => {
     await schema.createInstance(INSTANCE_ID).run();
@@ -117,29 +139,26 @@ describe("An instance this process used and another process destroyed", () => {
   });
 
   it("keeps no row that another process writes while it is destroyed", async () => {
-    const pool: QueryQueue = MasterConnectionPool.prototype;
-    const { queue } = pool;
     const late = { ...NOTE, _id: "late", tenant_id: INSTANCE_ID };
-    mock.method(
-      pool,
-      "queue",
-      async function (
-        this: MasterConnectionPool,
-        ...[term, options]: Parameters<Queue>
-      ) {
-        const isUnregistering =
-          Array.isArray(term) &&
-          term[0] === TermType.DELETE &&
-          JSON.stringify(term).includes("__instances__");
-        if (isUnregistering) {
-          await RunQuery(storedNotes.insert(late));
-        }
-        return queue.call(this, term, options);
-      },
-    );
+    beforeNthRequestOn("__instances__", 1, async () => {
+      await RunQuery(storedNotes.insert(late));
+    });
     await schema.destroyInstance(INSTANCE_ID).run();
     const keys: unknown = await RunQuery(storedNotes("_id").coerceTo("array"));
     assert.deepEqual(keys, ["seed"]);
+  });
+
+  it("keeps the rows of an instance created again before the last delete", async () => {
+    beforeNthRequestOn("notes", 2, async () => {
+      await schema.createInstance(INSTANCE_ID).run();
+      await notes.insert({ ...NOTE, _id: "new" }).run();
+    });
+    await schema.destroyInstance(INSTANCE_ID).run();
+    const kept = await notes.run();
+    assert.deepEqual(
+      kept.map(({ _id }) => _id),
+      ["new"],
+    );
   });
 
   for (const [name, write, answer] of WRITES) {
