@@ -2,11 +2,8 @@ import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
 import { FindIndex, HasCrossInstanceIndex } from "./schema";
-import {
-  buildGroupKey,
-  buildIndexScanValues,
-  type DeclaredIndex,
-} from "./indexes";
+import { buildIndexScanValues, type DeclaredIndex } from "./indexes";
+import { buildGroupKey, readGroupKey } from "./group-key";
 import { DecodeFunction, DecodeOperand } from "./expression";
 import { handleDefault, handleKey, withKeyFallbacks } from "./field-stages";
 import { IsOnlyCounted, SortInstance } from "./instance-sort";
@@ -314,7 +311,10 @@ function handleGroup(
 
   const mapperFunc = Func((row) => {
     const reductionAccess: TermJson = [TermType.BRACKET, [row, "reduction"]];
-    const groupAccess: TermJson = [TermType.BRACKET, [row, "group"]];
+    const groupAccess: TermJson = readGroupKey(index, definition, [
+      TermType.BRACKET,
+      [row, "group"],
+    ]);
     return context.withArgs(
       {
         [argNumbers[0]]: (subQuery: QueryStage[]) =>

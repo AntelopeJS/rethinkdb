@@ -89,7 +89,8 @@ export function indexOptions(index?: string) {
   return index ? { index } : {};
 }
 
-function indexedFields(
+/** The fields an index reads: those it declares, or the one it is named after. */
+export function indexedFields(
   indexName: string,
   definition: IndexDefinition,
 ): string[] {
@@ -113,28 +114,6 @@ export function requiredPath(path: string): TermJson {
   return path
     .split(".")
     .reduceRight<TermJson>((inner, key) => ({ [key]: inner }), true);
-}
-
-/**
- * What `group` groups a row by: the field the index `name` reads, or `name` itself when it is no
- * index; for an index of several fields, an object of them. A field the row lacks counts as null.
- */
-export function buildGroupKey(
-  name: string,
-  definition: IndexDefinition,
-): TermJson {
-  const fields = indexedFields(name, definition);
-  if (!isCompound(definition)) {
-    return Func((row) => ReadPath(row, fields[0]));
-  }
-  return Func((row) =>
-    Object.fromEntries(
-      fields.map((field): [string, TermJson] => [
-        field,
-        [TermType.DEFAULT, [ReadPath(row, field), null]],
-      ]),
-    ),
-  );
 }
 
 /**
