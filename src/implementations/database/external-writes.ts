@@ -42,7 +42,8 @@ class ExternalWriteError extends Error {
   }
 }
 
-type WriteMode = "insert" | "update" | "replace";
+type ConflictMode = "update" | "replace";
+type WriteMode = "insert" | ConflictMode;
 
 interface Payload {
   key?: TermJson;
@@ -182,11 +183,17 @@ function KeyData(term: TermJson): TermJson {
     : term;
 }
 
+/**
+ * The fields of `value` a write sends. An update, alone or as the `conflict` mode of an insert,
+ * sends null for a field set to undefined, which clears it.
+ */
 function Split(
   table: ExternalTable,
   mode: WriteMode,
   value: WriteDocument,
+  conflict?: ConflictMode,
 ): Payload {
+  const clearsUndefined = mode === "update" || conflict === "update";
   const failures: [string, string][] = [];
   const payload: Payload = {
     key: KeyOf(table, value, failures),
@@ -215,7 +222,7 @@ function Split(
           `is read-only: a ${descriptor.kind} value comes back altered by a read, so it is never written`,
         ]);
       }
-    } else if (field !== undefined) {
+    } else if (field !== undefined || clearsUndefined) {
       const written = Written(descriptor, field);
       if (written === undefined) {
         failures.push([name, `expects a ${descriptor.kind}`]);
@@ -329,10 +336,7 @@ function Sends(incoming: TermJson, field: TermJson): TermJson {
  * On `replace`, the declared scalar fields the new row leaves out are removed. Undeclared fields
  * always stay.
  */
-function ConflictMerge(
-  table: ExternalTable,
-  conflict: "update" | "replace",
-): TermJson {
+function ConflictMerge(table: ExternalTable, conflict: ConflictMode): TermJson {
   const [oldId, newId] = [allocateArgNumber(), allocateArgNumber()];
   const old: TermJson = [TermType.VAR, [oldId]];
   const incoming: TermJson = [TermType.VAR, [newId]];
@@ -386,11 +390,11 @@ async function Insert(
   database: string,
   table: ExternalTable,
   values: WriteDocument[],
-  conflict?: "update" | "replace",
+  conflict?: ConflictMode,
 ): Promise<string[]> {
   const key = RequireKey(table);
   const documents = values.map((value) => {
-    const payload = Split(table, "insert", value);
+    const payload = Split(table, "insert", value, conflict);
     if (payload.key === undefined && !table.generatesKeys) {
       throw Invalid(table.table, [
         [ID_FIELD, `is required: keys of type ${key} are not generated`],
@@ -427,7 +431,7 @@ export interface ExternalWrite {
   kind: string;
   value: WriteDocument[];
   target: TermJson;
-  conflict?: "update" | "replace";
+  conflict?: ConflictMode;
 }
 
 async function Run(

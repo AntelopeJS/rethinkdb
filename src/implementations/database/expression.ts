@@ -10,10 +10,13 @@ import {
 import {
   allocateArgNumber,
   type DecodingContext,
+  IsList,
   IsObject,
   IsText,
+  PRIMARY_KEY_FIELD,
   type QueryStage,
   StageNamed,
+  TENANT_ID_FIELD,
 } from "./utils";
 
 type StageHandler = (expr: ExpressionBuilder, ...args: any[]) => TermJson;
@@ -127,6 +130,24 @@ export function ShallowMerge(value: TermJson, other: TermJson): TermJson {
       other,
     ],
   ];
+}
+
+const ROW_IDENTITY_FIELDS = new Set([PRIMARY_KEY_FIELD, TENANT_ID_FIELD]);
+
+/**
+ * The term `document` with null for each field it sets to undefined, which JSON leaves out and the
+ * server then keeps. The key and the instance of a row are left out still, since no write clears them.
+ */
+export function ClearUndefined(document: TermJson): TermJson {
+  if (!IsObject(document) || IsList(document)) {
+    return document;
+  }
+  return Object.fromEntries(
+    Object.entries(document).map(([field, value]) => [
+      field,
+      value === undefined && !ROW_IDENTITY_FIELDS.has(field) ? null : value,
+    ]),
+  );
 }
 
 /** ReQL filters keep everything but false and null, where the contract rejects a 0 too. */
@@ -269,7 +290,10 @@ const COMPLEX_STAGE_MAP = new Map<string, StageHandler>([
       ];
     },
   ],
-  ["obj_merge", (expr, other: TermJson) => ShallowMerge(expr.value, other)],
+  [
+    "obj_merge",
+    (expr, other: TermJson) => ShallowMerge(expr.value, ClearUndefined(other)),
+  ],
   ["arr_index", (expr, key: TermJson) => [TermType.BRACKET, [expr.value, key]]],
   [
     "arr_slice",
