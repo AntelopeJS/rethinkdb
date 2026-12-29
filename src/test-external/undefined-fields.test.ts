@@ -36,12 +36,34 @@ describe("a field sent as undefined to an external RethinkDB table", () => {
     });
   });
 
-  it("keeps its stored value on an update, not overwritten with null", async () => {
+  it("is cleared by an update, not kept, and the other fields stay", async () => {
     const id = CustomerId(131);
     const before = await Stored(id);
+    expect(before?.email).to.be.a("string");
     const update = { name: "Renamed 131", email: undefined };
     expect(await Customers().get(id).update(update).run()).to.equal(1);
-    expect(await Stored(id)).to.deep.equal({ ...before, name: "Renamed 131" });
+    expect(await Stored(id)).to.deep.equal({
+      ...before,
+      name: "Renamed 131",
+      email: null,
+    });
+  });
+
+  it('is cleared by an insert with conflict "update", not kept, and the other fields stay', async () => {
+    const id = CustomerId(132);
+    const before = await Stored(id);
+    expect(before?.email).to.be.a("string");
+    await Customers()
+      .insert(
+        { _id: id, name: "Merged 132", email: undefined },
+        { conflict: "update" },
+      )
+      .run();
+    expect(await Stored(id)).to.deep.equal({
+      ...before,
+      name: "Merged 132",
+      email: null,
+    });
   });
 
   it("is removed by a replace as a field left out is, not stored as null", async () => {
