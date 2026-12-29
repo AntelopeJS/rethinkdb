@@ -1,5 +1,6 @@
 import { ImplementInterface } from "@antelopejs/interface-core";
 
+import { KeepRowFieldsOwn } from "./driver-rows";
 import { IsExternal, type Options, SetOptions } from "./config";
 import {
   ConnectDirect,
@@ -11,6 +12,7 @@ import {
 export type { CatalogOptions, Mode, Options } from "./config";
 
 export async function construct(options?: Options) {
+  KeepRowFieldsOwn();
   const resolved = SetOptions(options);
   if (resolved.pool) {
     await ConnectPool(resolved.pool);
