@@ -1,8 +1,11 @@
-import { UpdatesByFunction } from "@antelopejs/interface-database/common";
+import {
+  UpdatesByFunction,
+  type WriteDocument,
+} from "@antelopejs/interface-database/common";
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
-import { DecodeFunction, DecodeValue } from "./expression";
+import { ClearUndefined, DecodeFunction, DecodeValue } from "./expression";
 import {
   buildIndexPredicate,
   HoldsNull,
@@ -22,7 +25,8 @@ import {
 type SelectionStageHandler = (query: SelectionQuery, stage: QueryStage) => void;
 
 function updateChanges(query: SelectionQuery, changes: TermJson): TermJson {
-  return query.isScopedTenant() ? WithoutInstance(changes) : changes;
+  const cleared = ClearUndefined(changes);
+  return query.isScopedTenant() ? WithoutInstance(cleared) : cleared;
 }
 
 /**
@@ -144,7 +148,18 @@ const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         options,
       } = StageNamed(stage, "insert");
       query.resultType = "insert";
-      query.setNewValue(DecodeValue(documents, query.getContext().unbound()));
+      const context = query.getContext().unbound();
+      const decode = (document: WriteDocument) => {
+        const decoded = DecodeValue(document, context);
+        return options?.conflict === "update"
+          ? ClearUndefined(decoded)
+          : decoded;
+      };
+      query.setNewValue(
+        Array.isArray(documents)
+          ? [TermType.MAKE_ARRAY, documents.map(decode)]
+          : decode(documents),
+      );
       query.setConflictMode(options?.conflict);
       query.setInsertRawArgs(documents);
     },

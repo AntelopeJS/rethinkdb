@@ -101,8 +101,9 @@ the work itself with an index or a smaller range.
   included. It drops `_instance` and `tenant_id`, unless the table declares a field of that name.
 - `object` and array fields are read-only. `insert` refuses a value for one, and `update` and
   `replace` ignore it.
-- A field sent as `undefined` counts as left out: `insert` and `update` do not write it, and
-  `replace` removes it.
+- A field sent as `undefined` is cleared: `update`, and an `insert` with `conflict: "update"`, store
+  null in it, and `replace` removes it. A plain `insert` does not write it. To keep the stored value,
+  leave the field out.
 - `_id` and the primary key field say which row the module writes. An `update` whose `_id` names
   another row writes nothing and answers 0. On `insert`, they are the key of the new row, and they
   must agree.
