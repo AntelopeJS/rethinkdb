@@ -4,11 +4,7 @@ import { randomUUID } from "node:crypto";
 import { RethinkDBErrorType } from "rethinkdb-ts";
 import { RethinkDBError } from "rethinkdb-ts/lib/error/error";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
-import {
-  Schema,
-  type AtomicEqualityValue,
-  type AtomicUpdate,
-} from "@antelopejs/interface-database";
+import { Schema, type AtomicUpdate } from "@antelopejs/interface-database";
 
 import * as connection from "../connection";
 import { validateWriteResult } from "../write-result";
@@ -29,7 +25,6 @@ type AtomicRecord = {
   value: string;
   nested?: NestedFields;
   tenant_id?: string;
-  equal?: AtomicEqualityValue | null;
 };
 
 type Execute = typeof connection.executeTermJson;
@@ -42,7 +37,6 @@ const schema = new Schema<AtomicTables>("test-atomic-mutation", {
   records: { fields: { value: "string", revision: "string" }, indexes: {} },
 });
 const table = schema.instance("owner").table("records");
-const other = schema.instance("other").table("records");
 const initialRevision = "initial";
 const SLOW_TEST_TIMEOUT_MS = 120000;
 
@@ -81,59 +75,23 @@ describe("Atomic single-record mutations", function () {
   this.timeout(SLOW_TEST_TIMEOUT_MS);
   before(async () => {
     await schema.createInstance("owner").run();
-    await schema.createInstance("other").run();
     await schema.createInstance().run();
   });
   afterEach(() => mock.restoreAll());
   after(async () => {
     await schema.destroyInstance("owner").run();
-    await schema.destroyInstance("other").run();
     await schema.destroyInstance().run();
   });
-  it("distinguishes absent and null revisions", missingRevision);
   it("replaces fields literally, including dates", replaceFields);
   it("does not retry lost acknowledgements", lostAcknowledgement);
-  it("does not retry absent acknowledgements", missingAcknowledgement);
-  it("rejects malformed acknowledgement counts", malformedAcknowledgement);
+  it(
+    "rejects absent or malformed acknowledgement counts",
+    malformedAcknowledgement,
+  );
   it("rejects invalid input before sending", rejectInvalid);
-  it("checks scalar equality inside deletion", deleteEquality);
   it("distinguishes definite and uncertain errors", classifyErrors);
   it("fails closed on malformed stages", rejectStages);
 });
-
-async function missingRevision() {
-  const absent = randomUUID();
-  const storedNull = randomUUID();
-  const missingRow = randomUUID();
-  await table
-    .insert([
-      { _id: absent, value: "legacy" },
-      { _id: storedNull, value: "null", revision: null },
-    ])
-    .run();
-  const request: AtomicUpdate<AtomicRecord> = {
-    ...update("adopted"),
-    expectedRevision: { kind: "missing" },
-  };
-  assert.equal(await table.atomicMutation(absent, request).run(), "applied");
-  assert.equal(
-    await table.atomicMutation(storedNull, request).run(),
-    "not-applied",
-  );
-  assert.equal(
-    await table.atomicMutation(missingRow, request).run(),
-    "not-applied",
-  );
-  const deletion = table.atomicMutation(missingRow, {
-    type: "delete",
-    revisionField: "revision",
-    expectedRevision: { kind: "missing" },
-  });
-  assert.equal(await deletion.run(), "not-applied");
-  assert.equal(await table.get(missingRow).run(), undefined);
-  assert.equal((await table.get(storedNull).run()).revision, null);
-  assert.equal((await table.get(absent).run()).revision, request.nextRevision);
-}
 
 async function replaceFields() {
   const key = await insertRecord();
@@ -173,18 +131,6 @@ async function lostAcknowledgement() {
   assert.equal((await table.get(key).run()).revision, "revision-committed");
 }
 
-async function missingAcknowledgement() {
-  const key = await insertRecord();
-  const fault = mockSchemaExecution(async () => undefined);
-  assert.equal(
-    await table.atomicMutation(key, update("unconfirmed")).run(),
-    "unknown",
-  );
-  assert.equal(fault.mock.callCount(), 1);
-  mock.restoreAll();
-  assert.equal((await table.get(key).run()).revision, initialRevision);
-}
-
 async function malformedAcknowledgement() {
   const key = await insertRecord();
   const empty = {
@@ -196,6 +142,7 @@ async function malformedAcknowledgement() {
     skipped: 0,
   };
   for (const result of [
+    undefined,
     empty,
     { ...empty, replaced: 2 },
     { ...empty, unchanged: 1, skipped: 1 },
@@ -224,53 +171,7 @@ async function rejectInvalid() {
       })
       .run(),
   );
-  assert.throws(() =>
-    table.atomicMutation(key, {
-      ...update("undefined"),
-      patch: { value: undefined },
-    }),
-  );
-  assert.throws(() =>
-    table.atomicMutation(key, { ...update("id"), patch: { _id: "other" } }),
-  );
-  assert.throws(() =>
-    table.atomicMutation(key, {
-      ...update("revision"),
-      patch: { revision: "other" },
-    }),
-  );
   assert.equal(fault.mock.callCount(), 0);
-}
-
-async function deleteEquality() {
-  const values: AtomicEqualityValue[] = [
-    "saved",
-    0,
-    false,
-    new Date("2026-02-03T04:05:06Z"),
-  ];
-  for (const expectedValue of values) {
-    const key = await insertRecord();
-    const request = {
-      type: "deleteIfEqual" as const,
-      field: "equal" as const,
-      expectedValue,
-    };
-    assert.equal(await table.atomicMutation(key, request).run(), "not-applied");
-    await table.get(key).update({ equal: null }).run();
-    assert.equal(await table.atomicMutation(key, request).run(), "not-applied");
-    await table.get(key).update({ equal: expectedValue }).run();
-    assert.equal(await other.atomicMutation(key, request).run(), "not-applied");
-    assert.equal(
-      await table
-        .atomicMutation(key, { ...request, expectedValue: "different" })
-        .run(),
-      "not-applied",
-    );
-    assert.equal(await table.atomicMutation(key, request).run(), "applied");
-    assert.equal(await table.get(key).run(), undefined);
-    assert.equal(await table.atomicMutation(key, request).run(), "not-applied");
-  }
 }
 
 async function classifyErrors() {

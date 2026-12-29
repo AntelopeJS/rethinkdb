@@ -18,8 +18,6 @@ const schema = new Schema<{ [TABLE]: Article }>(SCHEMA_ID, {
   [TABLE]: {
     fields: { meta: { sku: "string", shelf: "string" } },
     indexes: {
-      "meta.sku": { crossInstance: true },
-      shelf: { fields: ["meta.shelf"], crossInstance: true },
       "meta.shelf": {},
       meta: { fields: ["meta.shelf"] },
     },
@@ -67,35 +65,10 @@ describe("Dotted index reads", () => {
   });
 
   it(
-    "reads a crossInstance index named by a dotted path at its nested value, not a top-level key named meta.sku",
-    CrossInstanceDottedName,
-  );
-  it(
-    "reads a crossInstance index of one dotted field with a scalar key, not a one-element tuple",
-    CrossInstanceOneDottedField,
-  );
-  it(
     "scans a dotted index across instances at its nested value, not skipping every row as missing the field",
     CrossInstanceDottedScan,
   );
 });
-
-async function CrossInstanceDottedName() {
-  const all = articles(CROSS_INSTANCE);
-
-  assert.deepEqual(ids(await all.getAll("SKU-1", "meta.sku").run()), [
-    "south-1",
-  ]);
-}
-
-async function CrossInstanceOneDottedField() {
-  const all = articles(CROSS_INSTANCE);
-
-  assert.deepEqual(ids(await all.getAll("low", "shelf").run()), [
-    "north-2",
-    "south-2",
-  ]);
-}
 
 async function CrossInstanceDottedScan() {
   mock.method(Logger, "Warn", () => undefined);

@@ -7,10 +7,11 @@ import type {
 
 import { Logger } from "../../utils/logger";
 import {
-  allocateArgNumber,
+  Func,
   GetAllKeys,
   IsList,
   IsListTerm,
+  IsOfType,
   LookupKeys,
   ReadPath,
   TENANT_ID_FIELD,
@@ -20,7 +21,6 @@ const INSTANCE_INDEX_SUFFIX = "__i";
 /** Suffix of the index schema initialization builds beside a stale one before swapping it in. */
 export const REBUILD_INDEX_SUFFIX = "__rebuild";
 const RESERVED_INDEX_SUFFIXES = [INSTANCE_INDEX_SUFFIX, REBUILD_INDEX_SUFFIX];
-const ARRAY_TYPE_NAME = "ARRAY";
 const TEXT_TYPE_NAME = "STRING";
 const PLAIN_TYPE_NAMES = ["NUMBER", "BOOL", "PTYPE<TIME>"];
 const SORTED_TYPE_NAMES = ["NUMBER", "PTYPE<TIME>", TEXT_TYPE_NAME];
@@ -74,18 +74,10 @@ interface InstanceSort extends InstanceScope {
   isDescending: boolean;
 }
 
-const warnedIndexes = new Map<string, Map<string, Set<string>>>();
+const warnedIndexes = new Set<string>();
 
 function instanceIndexName(indexName: string): string {
   return `${indexName}${INSTANCE_INDEX_SUFFIX}`;
-}
-
-function buildFunction(body: TermBuilder): TermJson {
-  const argId = allocateArgNumber();
-  return [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [argId]], body([TermType.VAR, [argId]])],
-  ];
 }
 
 /** Whether an index reads a tuple of fields, so its keys are lists; an index of one field reads that field's value. */
@@ -133,9 +125,9 @@ export function buildGroupKey(
 ): TermJson {
   const fields = indexedFields(name, definition);
   if (!isCompound(definition)) {
-    return buildFunction((row) => ReadPath(row, fields[0]));
+    return Func((row) => ReadPath(row, fields[0]));
   }
-  return buildFunction((row) =>
+  return Func((row) =>
     Object.fromEntries(
       fields.map((field): [string, TermJson] => [
         field,
@@ -143,14 +135,6 @@ export function buildGroupKey(
       ]),
     ),
   );
-}
-
-function buildIndexEntries(value: TermJson): TermJson {
-  const isArray: TermJson = [
-    TermType.EQ,
-    [[TermType.TYPE_OF, [value]], ARRAY_TYPE_NAME],
-  ];
-  return [TermType.BRANCH, [isArray, value, [TermType.MAKE_ARRAY, [value]]]];
 }
 
 /**
@@ -176,22 +160,22 @@ function buildInstanceIndexFunction(
   indexName: string,
   definition: IndexDefinition,
 ): TermJson {
-  return buildFunction((row) => {
+  return Func((row) => {
     const tenantId = ReadPath(row, TENANT_ID_FIELD);
     const value = buildIndexValue(row, indexName, definition);
     if (!definition.multi) {
       return buildInstanceKey(tenantId, definition, value);
     }
-    const toKey = buildFunction((entry) =>
+    const toKey = Func((entry) =>
       buildInstanceKey(tenantId, definition, entry),
     );
-    return [TermType.MAP, [buildIndexEntries(value), toKey]];
+    return [TermType.MAP, [LookupKeys(value), toKey]];
   });
 }
 
 /** The function RethinkDB stores for an index created from a name alone: the top-level field of that name. */
 function buildOwnFieldFunction(field: string): TermJson {
-  return buildFunction((row) => [TermType.GET_FIELD, [row, field]]);
+  return Func((row) => [TermType.GET_FIELD, [row, field]]);
 }
 
 /** Whether an index reads exactly the top-level field it is named after. */
@@ -212,7 +196,7 @@ function buildGlobalIndexFunction(
   if (readsOwnField(indexName, definition)) {
     return buildOwnFieldFunction(indexName);
   }
-  return buildFunction((row) => buildIndexValue(row, indexName, definition));
+  return Func((row) => buildIndexValue(row, indexName, definition));
 }
 
 /**
@@ -357,21 +341,12 @@ export function buildSortedPage(sort: InstanceSort, end: number): TermJson {
     ];
     return buildIndexedOrderBy(rows, index, isDescending);
   };
-  const isLeftOver = buildFunction((row) => [
+  const isLeftOver = Func((row) => [
     TermType.NOT,
     [
       [
         TermType.AND,
-        [
-          hasField(row),
-          [
-            TermType.CONTAINS,
-            [
-              [TermType.MAKE_ARRAY, SORTED_TYPE_NAMES],
-              [TermType.TYPE_OF, [ReadPath(row, field)]],
-            ],
-          ],
-        ],
+        [hasField(row), IsOfType(ReadPath(row, field), SORTED_TYPE_NAMES)],
       ],
     ],
   ]);
@@ -384,10 +359,10 @@ export function buildSortedPage(sort: InstanceSort, end: number): TermJson {
     [[TermType.SKIP, [scanned, 0]], "array"],
   ];
   const direction = isDescending ? TermType.DESC : TermType.ASC;
-  const sorted = buildFunction((rows) => {
+  const sorted = Func((rows) => {
     const where = (matches: TermBuilder): TermJson => [
       TermType.FILTER,
-      [rows, buildFunction(matches)],
+      [rows, Func(matches)],
     ];
     const inMemory = (comparison: number): TermJson => [
       TermType.ORDER_BY,
@@ -416,20 +391,12 @@ export function buildSortedPage(sort: InstanceSort, end: number): TermJson {
   return [TermType.COERCE_TO, [[TermType.LIMIT, [rows, end]], "array"]];
 }
 
-function warnedIndexNames(schemaId: string, tableName: string): Set<string> {
-  const tables = warnedIndexes.get(schemaId) ?? new Map<string, Set<string>>();
-  warnedIndexes.set(schemaId, tables);
-  const indexNames = tables.get(tableName) ?? new Set<string>();
-  tables.set(tableName, indexNames);
-  return indexNames;
-}
-
 export function warnUnindexedCrossInstance(index: DeclaredIndex) {
-  const indexNames = warnedIndexNames(index.schemaId, index.tableName);
-  if (indexNames.has(index.indexName)) {
+  const key = `${index.schemaId}\0${index.tableName}\0${index.indexName}`;
+  if (warnedIndexes.has(key)) {
     return;
   }
-  indexNames.add(index.indexName);
+  warnedIndexes.add(key);
   Logger.Warn(
     `CROSS_INSTANCE query on index '${index.indexName}' of table '${index.schemaId}.${index.tableName}' runs without an index; declare the index with crossInstance: true to make it fast`,
   );
@@ -444,10 +411,7 @@ function buildIndexMatch(
   if (!index.definition.multi) {
     return matches(value);
   }
-  return [
-    TermType.CONTAINS,
-    [buildIndexEntries(value), buildFunction(matches)],
-  ];
+  return [TermType.CONTAINS, [LookupKeys(value), Func(matches)]];
 }
 
 /** Builds a filter predicate matching the entries a declared index would hold. */
@@ -455,7 +419,7 @@ export function buildIndexPredicate(
   index: DeclaredIndex,
   matches: TermBuilder,
 ): TermJson {
-  return buildFunction((row) => buildIndexMatch(row, index, matches));
+  return Func((row) => buildIndexMatch(row, index, matches));
 }
 
 /**
@@ -475,13 +439,13 @@ export function buildIndexScanValues(
   const readValue = (row: TermJson) =>
     buildIndexValue(row, indexName, definition);
   if (!definition.multi) {
-    return [TermType.MAP, [indexed, buildFunction(readValue)]];
+    return [TermType.MAP, [indexed, Func(readValue)]];
   }
   const entries: TermJson = [
     TermType.CONCAT_MAP,
-    [indexed, buildFunction((row) => buildIndexEntries(readValue(row)))],
+    [indexed, Func((row) => LookupKeys(readValue(row)))],
   ];
-  const isPresent = buildFunction((entry) => [TermType.NE, [entry, null]]);
+  const isPresent = Func((entry) => [TermType.NE, [entry, null]]);
   return [TermType.FILTER, [entries, isPresent]];
 }
 
@@ -509,7 +473,7 @@ export function readKeys(keys: TermJson): IndexedRead {
     lookup: (source, { index, key }) =>
       GetAllKeys(
         source,
-        [TermType.MAP, [keys, buildFunction(key)]],
+        [TermType.MAP, [keys, Func(key)]],
         index === undefined ? undefined : { index },
       ),
     matches: (value) => [TermType.CONTAINS, [keys, value]],
@@ -533,21 +497,27 @@ export function HoldsNull(key: TermJson): boolean {
  * any list or text it cannot store.
  */
 export function hasUnreadableKey(keys: TermJson, isPrimary: boolean): TermJson {
-  const isUnreadable = buildFunction((key) => {
-    const type: TermJson = [TermType.TYPE_OF, [key]];
-    const isText: TermJson = [TermType.EQ, [type, TEXT_TYPE_NAME]];
+  const isUnreadable = Func((key) => {
+    const isText: TermJson = [
+      TermType.EQ,
+      [[TermType.TYPE_OF, [key]], TEXT_TYPE_NAME],
+    ];
     const isStorable: TermJson = isPrimary
       ? [TermType.NE, [[TermType.MATCH, [key, PRIMARY_KEY_TEXT]], null]]
       : true;
-    const isPlain: TermJson = [
-      TermType.CONTAINS,
-      [[TermType.MAKE_ARRAY, PLAIN_TYPE_NAMES], type],
+    return [
+      TermType.NOT,
+      [
+        [
+          TermType.BRANCH,
+          [isText, isStorable, IsOfType(key, PLAIN_TYPE_NAMES)],
+        ],
+      ],
     ];
-    return [TermType.NOT, [[TermType.BRANCH, [isText, isStorable, isPlain]]]];
   });
   const scalars: TermJson = isPrimary
     ? keys
-    : [TermType.CONCAT_MAP, [keys, buildFunction(LookupKeys)]];
+    : [TermType.CONCAT_MAP, [keys, Func(LookupKeys)]];
   return [TermType.CONTAINS, [scalars, isUnreadable]];
 }
 

@@ -7,6 +7,7 @@ import { DecodeFunction, IsLiteralMatch } from "./expression";
 import {
   allocateArgNumber,
   type DecodingContext,
+  Func,
   IsList,
   IsNumber,
   IsObject,
@@ -41,16 +42,7 @@ const SAFE_STAGES = new Set([
   "not",
 ]);
 
-/** A one-argument ReQL function whose body is built from its argument. */
-export function Func(body: (argument: TermJson) => TermJson): TermJson {
-  const argId = allocateArgNumber();
-  return [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [argId]], body([TermType.VAR, [argId]])],
-  ];
-}
-
-function Field(row: TermJson, field: string): TermJson {
+export function Field(row: TermJson, field: string): TermJson {
   return [TermType.DEFAULT, [[TermType.BRACKET, [row, field]], null]];
 }
 

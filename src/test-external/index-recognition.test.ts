@@ -87,10 +87,10 @@ describe("the indexes of an external table a declaration can use", () => {
   it("reads through an index whose definition the server prints on several lines", () => {
     const key = ["c1", "2026", "paid", "w1"];
     const query = schema.instance().table(TABLE).getAll([key], "long").count();
-    const term = SelectionQuery.buildTermJson(
+    const term = SelectionQuery.decode(
       query.build(),
       SelectionQuery.newContext(),
-    );
+    ).buildTerm();
     const table = [TermType.TABLE, [[TermType.DB, [CLIENT_DATABASE]], TABLE]];
     expect(term).to.deep.equal([
       TermType.COUNT,

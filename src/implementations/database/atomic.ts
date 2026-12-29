@@ -8,13 +8,12 @@ import {
   type AtomicEqualityValue,
   type AtomicMutation,
   type AtomicMutationOutcome,
-  type MissingRevision,
   ValidateAtomicMutation,
 } from "@antelopejs/interface-database/atomic";
 
 import { IsWriteResult, type WriteResult } from "../../write-result";
 import { ExecuteWrite, UnknownInstanceError, type WriteTarget } from "./schema";
-import { allocateArgNumber, TENANT_ID_FIELD } from "./utils";
+import { Func, IsText, TENANT_ID_FIELD } from "./utils";
 
 const DEFINITIVE_ERRORS = new Set([
   RethinkDBErrorType.AUTH,
@@ -30,10 +29,6 @@ function compiledTerm(value: Parameters<typeof r.expr>[0]): TermJson {
   const datum = r.expr(value);
   assert(isQuery(datum), "r.expr answered no query");
   return datum.term;
-}
-
-function isRevision(expected: string | MissingRevision): expected is string {
-  return typeof expected === "string";
 }
 
 export async function runAtomicMutation<T>(
@@ -63,29 +58,25 @@ function buildAtomicTerm<T>(
   key: string,
   request: AtomicMutation<T>,
 ): TermJson {
-  const argId = allocateArgNumber();
-  const doc: TermJson = [TermType.VAR, [argId]];
-  const condition = mutationCondition(doc, tenantId, request);
-  const isDelete = request.type !== "update";
-  const patch = isDelete
-    ? null
-    : Object.fromEntries<TermJson>([
-        ...Object.entries(request.patch).map(
-          ([field, value]): [string, TermJson] => [
-            field,
-            [TermType.LITERAL, [compiledTerm(value)]],
-          ],
-        ),
-        [request.revisionField, request.nextRevision],
-      ]);
-  const replacement: TermJson = isDelete
-    ? null
-    : [TermType.MERGE, [doc, patch]];
-  const body: TermJson = [TermType.BRANCH, [condition, replacement, doc]];
-  const mutation: TermJson = [
-    TermType.FUNC,
-    [[TermType.MAKE_ARRAY, [argId]], body],
-  ];
+  const mutation = Func((doc) => {
+    const condition = mutationCondition(doc, tenantId, request);
+    const isDelete = request.type !== "update";
+    const patch = isDelete
+      ? null
+      : Object.fromEntries<TermJson>([
+          ...Object.entries(request.patch).map(
+            ([field, value]): [string, TermJson] => [
+              field,
+              [TermType.LITERAL, [compiledTerm(value)]],
+            ],
+          ),
+          [request.revisionField, request.nextRevision],
+        ]);
+    const replacement: TermJson = isDelete
+      ? null
+      : [TermType.MERGE, [doc, patch]];
+    return [TermType.BRANCH, [condition, replacement, doc]];
+  });
   return [
     TermType.REPLACE,
     [[TermType.GET, [table, key]], mutation],
@@ -113,7 +104,7 @@ function expectedCondition<T>(
   if (request.type === "deleteIfEqual") {
     return fieldEquals(doc, request.field, request.expectedValue);
   }
-  if (isRevision(request.expectedRevision)) {
+  if (IsText(request.expectedRevision)) {
     return fieldEquals(doc, request.revisionField, request.expectedRevision);
   }
   return [
@@ -137,14 +128,7 @@ function fieldEquals(
 }
 
 function mutationOutcome(result: WriteResult): AtomicMutationOutcome {
-  if (
-    result.errors !== 0 ||
-    result.inserted !== 0 ||
-    !WRITE_COUNTS.every(
-      (field) => Number.isInteger(result[field]) && result[field] >= 0,
-    ) ||
-    WRITE_COUNTS.reduce((sum, field) => sum + result[field], 0) !== 1
-  ) {
+  if (WRITE_COUNTS.reduce((sum, field) => sum + result[field], 0) !== 1) {
     return "unknown";
   }
   return result.replaced + result.deleted === 1 ? "applied" : "not-applied";

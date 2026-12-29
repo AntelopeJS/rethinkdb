@@ -4,8 +4,6 @@ import { Logger } from "../../utils/logger";
 import { DescribeTable, type ExternalTable } from "./external-descriptor";
 import { ProbeTable, TableNames } from "./external-probe";
 
-export type { ExternalTable } from "./external-descriptor";
-
 /**
  * Describes every table of an external schema from the table of the same name, and creates,
  * alters and drops nothing. A table the database cannot honour fails the whole registration with

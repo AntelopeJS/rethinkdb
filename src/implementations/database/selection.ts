@@ -7,7 +7,7 @@ import type { WriteDocument } from "@antelopejs/interface-database/common";
 import { applyStreamStages, type StreamTable } from "./stream";
 import { executeBounded, executeTermJson } from "../../connection";
 import { IsWriteResult } from "../../write-result";
-import { SelectionStageHandlerOf } from "./selection-stages";
+import { SELECTION_STAGES } from "./selection-stages";
 import { ExternalDatabaseName, GetOptions, IsExternal } from "../../config";
 import { ExternalReads } from "./external-selection";
 import { RunExternalWrite } from "./external-writes";
@@ -20,12 +20,12 @@ import {
 } from "./instance-writes";
 import { ReplaceRows } from "./replace";
 import {
+  assertInstanceIdText,
   ExecuteWrite,
   FindIndex,
   HasCrossInstanceIndex,
   IsValidInstance,
   UnknownInstanceError,
-  WaitForSchemaReady,
 } from "./schema";
 import {
   buildIndexedRead,
@@ -38,14 +38,15 @@ import {
   readKeys,
 } from "./indexes";
 import {
-  allocateArgNumber,
   DecodingContext,
+  Func,
   IsList,
   IsListTerm,
   IsObject,
   IsTermJson,
   PRIMARY_KEY_FIELD,
   type QueryStage,
+  StageNamed,
   TENANT_ID_FIELD,
 } from "./utils";
 
@@ -65,41 +66,15 @@ export function isWriteResult(
 ): resultType is WriteResultType {
   return WRITE_STAGES.has(resultType);
 }
-const PRE_STREAM_STAGES = new Set([
-  "get",
-  "getAll",
-  "between",
-  "insert",
-  "update",
-  "replace",
-  "delete",
-]);
-
-/** Throws unless `instanceId` is a string, `CROSS_INSTANCE` or undefined, whatever a JavaScript caller passed. */
-function assertInstanceId<Value>(
-  tableName: string,
-  instanceId: Value,
-): asserts instanceId is Value & InstanceId {
-  if (
-    instanceId !== CROSS_INSTANCE &&
-    instanceId !== undefined &&
-    typeof instanceId !== "string"
-  ) {
-    throw new Error(
-      `Invalid instance id for table '${tableName}': expected string or CROSS_INSTANCE, got ${typeof instanceId}`,
-    );
-  }
-}
 
 function resolveTenantContext(
   schemaId: string,
-  tableName: string,
   instanceId: InstanceId,
 ): TenantContext {
   if (instanceId === CROSS_INSTANCE) {
     return { kind: "cross" };
   }
-  assertInstanceId(tableName, instanceId);
+  assertInstanceIdText(instanceId);
   const tenantId = instanceId ?? "";
   if (!IsValidInstance(schemaId, tenantId)) {
     throw new UnknownInstanceError(schemaId, tenantId);
@@ -111,10 +86,11 @@ export class SelectionQuery {
   public resultType: ResultType = "table";
   public isChangeStream = false;
   public singleElement = false;
-  private newValue: TermJson = null;
-  private conflictMode?: "update" | "replace";
+  public newValue: TermJson = null;
+  public conflictMode?: "update" | "replace";
   private insertRawArgs: WriteDocument[] = [];
-  private term: TermJson;
+  public term: TermJson;
+  public readonly database: string;
   private readonly tenant: TenantContext;
   private scopedGet = false;
   /** The reads of an external instance's table; undefined on an owned instance. */
@@ -126,16 +102,17 @@ export class SelectionQuery {
     public readonly schemaId: string,
     public readonly instanceId: InstanceId,
     public readonly tableName: string,
-    public readonly database: string,
-    private context: DecodingContext,
+    public readonly context: DecodingContext,
   ) {
     if (IsExternal()) {
       this.external = new ExternalReads(schemaId, tableName, instanceId);
       this.database = ExternalDatabaseName();
+    } else {
+      this.database = schemaId;
     }
     this.tenant = this.external
       ? { kind: "cross" }
-      : resolveTenantContext(schemaId, tableName, instanceId);
+      : resolveTenantContext(schemaId, instanceId);
     const baseTerm: TermJson = [
       TermType.TABLE,
       [[TermType.DB, [this.database]], tableName],
@@ -153,34 +130,15 @@ export class SelectionQuery {
     );
   }
 
-  public static buildTermJson(
-    stages: QueryStage[],
-    context: DecodingContext,
-  ): TermJson {
-    const query = SelectionQuery.decode(stages, context);
-    return query.buildTerm();
-  }
-
   public static decode(
     stages: QueryStage[],
     context: DecodingContext,
   ): SelectionQuery {
-    assert(stages[0]?.stage === "schema", "Expected schema stage");
-    const schemaId = stages[0].options?.id;
-    assert(schemaId, "Unknown schema");
+    const schemaId = StageNamed(stages[0], "schema").options.id;
+    const instanceId = StageNamed(stages[1], "instance").options?.id;
+    const tableName = StageNamed(stages[2], "table").options.id;
 
-    assert(stages[1]?.stage === "instance", "Expected instance stage");
-    const instanceId = stages[1].options?.id;
-    assert(stages[2]?.stage === "table", "Expected table stage");
-    const tableName = stages[2].options.id;
-
-    const query = new SelectionQuery(
-      schemaId,
-      instanceId,
-      tableName,
-      schemaId,
-      context,
-    );
+    const query = new SelectionQuery(schemaId, instanceId, tableName, context);
     query.addStages(stages.slice(3));
     return query;
   }
@@ -197,7 +155,7 @@ export class SelectionQuery {
     let streamStages: QueryStage[] = [];
 
     for (const stage of stages) {
-      if (PRE_STREAM_STAGES.has(stage.stage) && streamStages.length === 0) {
+      if (SELECTION_STAGES.has(stage.stage) && streamStages.length === 0) {
         preStreamStages.push(stage);
       } else {
         streamStages.push(stage);
@@ -205,7 +163,9 @@ export class SelectionQuery {
     }
 
     this.isChangeStream = streamStages.some(({ stage }) => stage === "changes");
-    preStreamStages.forEach((stage) => this.applySelectionStage(stage));
+    preStreamStages.forEach((stage) =>
+      SELECTION_STAGES.get(stage.stage)?.(this, stage),
+    );
 
     if (this.scopedGet && !writeStage && streamStages[0]?.stage !== "changes") {
       this.term = [TermType.DEFAULT, [[TermType.NTH, [this.term, 0]], null]];
@@ -240,7 +200,7 @@ export class SelectionQuery {
     }
 
     if (writeStage) {
-      this.applySelectionStage(writeStage);
+      SELECTION_STAGES.get(writeStage.stage)?.(this, writeStage);
     }
   }
 
@@ -252,19 +212,11 @@ export class SelectionQuery {
     };
   }
 
-  private applySelectionStage(stage: QueryStage) {
-    const handler = SelectionStageHandlerOf(stage.stage);
-    if (handler) {
-      handler(this, stage);
-    }
-  }
-
   public buildTerm(): TermJson {
     return this.term;
   }
 
   public async run(): Promise<any> {
-    await WaitForSchemaReady(this.schemaId);
     const RUN_HANDLERS = {
       insert: () => this.runInsert(),
       update: () => UpdateRows(this.writeTarget(), this.newValue),
@@ -361,20 +313,10 @@ export class SelectionQuery {
   public buildTenantFilterTerm(baseTerm: TermJson): TermJson {
     assert(this.tenant.kind === "scoped");
     const tenantId = this.tenant.tenantId;
-    const argId = allocateArgNumber();
-    const filterFn: TermJson = [
-      TermType.FUNC,
-      [
-        [TermType.MAKE_ARRAY, [argId]],
-        [
-          TermType.EQ,
-          [
-            [TermType.BRACKET, [[TermType.VAR, [argId]], TENANT_ID_FIELD]],
-            tenantId,
-          ],
-        ],
-      ],
-    ];
+    const filterFn = Func((row) => [
+      TermType.EQ,
+      [[TermType.BRACKET, [row, TENANT_ID_FIELD]], tenantId],
+    ]);
     return [TermType.FILTER, [baseTerm, filterFn]];
   }
 
@@ -513,10 +455,6 @@ export class SelectionQuery {
     return [TermType.FILTER, [rows, predicate]];
   }
 
-  public getContext(): DecodingContext {
-    return this.context;
-  }
-
   private async runReplace() {
     if (this.tenant.kind === "cross") {
       throw new Error(
@@ -533,18 +471,6 @@ export class SelectionQuery {
     const deleteTerm: TermJson = [TermType.DELETE, [this.term]];
     const result: unknown = await ExecuteWrite(this.writeTarget(), deleteTerm);
     return IsWriteResult(result) ? result.deleted : 0;
-  }
-
-  public setTerm(term: TermJson) {
-    this.term = term;
-  }
-
-  public setNewValue(value: TermJson) {
-    this.newValue = value;
-  }
-
-  public setConflictMode(mode?: "update" | "replace") {
-    this.conflictMode = mode;
   }
 
   public setInsertRawArgs(documents: WriteDocument | WriteDocument[]) {

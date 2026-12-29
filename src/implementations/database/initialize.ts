@@ -58,7 +58,7 @@ async function listNames(term: TermJson): Promise<string[]> {
   return IsTextList(names) ? names : [];
 }
 
-export async function ensureDatabase(dbName: string) {
+async function ensureDatabase(dbName: string) {
   const databases = await listNames([TermType.DB_LIST, []]);
   if (!databases.includes(dbName)) {
     await createIfMissing([TermType.DB_CREATE, [dbName]]);

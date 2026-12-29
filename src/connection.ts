@@ -248,8 +248,8 @@ export interface BoundedCursor {
 }
 
 /**
- * Opens a read's cursor on a connection of its own, bounding the wait for its first results by
- * `timeoutMs`; the caller arms each later wait the same way.
+ * Opens a read's cursor on a connection of its own; the caller arms each wait on the server with
+ * `timeoutMs`.
  */
 export async function OpenBoundedCursor(
   term: TermJson,
@@ -258,16 +258,11 @@ export async function OpenBoundedCursor(
   const direct = await BorrowDirect();
   let expired = false;
   let timer: NodeJS.Timeout | undefined;
-  let expire: (error: Error) => void = () => undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    expire = reject;
-  });
   const disarm = () => clearTimeout(timer);
   const arm = () => {
     disarm();
     timer = setTimeout(() => {
       expired = true;
-      expire(new QueryTimeoutError(timeoutMs));
       void direct.close().catch(() => undefined);
     }, timeoutMs);
   };
@@ -275,12 +270,9 @@ export async function OpenBoundedCursor(
     disarm();
     GiveBack(direct);
   };
-  arm();
   try {
-    const opening = direct.query(term, TERM_OPTIONS);
-    const cursor = await Promise.race([opening, deadline]);
+    const cursor = await direct.query(term, TERM_OPTIONS);
     assert(cursor, "Query returned no cursor.");
-    disarm();
     return { cursor, arm, disarm, release, expired: () => expired };
   } catch (error) {
     release();

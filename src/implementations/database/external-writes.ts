@@ -12,16 +12,12 @@ import type {
   FieldDescriptor,
   KeyClass,
 } from "./external-descriptor";
-import {
-  Func,
-  KeyDataTerm,
-  KeyValue,
-  ReadField,
-  TimeOf,
-} from "./external-read";
+import { KeyDataTerm, KeyValue, ReadField, TimeOf } from "./external-read";
 import {
   allocateArgNumber,
+  Func,
   IsList,
+  IsNumber,
   IsObject,
   IsTermJson,
   IsText,
@@ -57,18 +53,6 @@ const DROPPED_KEYS = new Set(["_instance", "tenant_id"]);
 const SCALAR_KINDS = new Set(["string", "number", "boolean", "date"]);
 const PERMISSION_ERROR = /does not have the required `write` permission/;
 
-const KEY_CONSTRUCTORS = new Map<unknown, KeyClass>([
-  [String, "string"],
-  [Number, "number"],
-]);
-
-const CONSTRUCTORS = new Map<string, unknown>([
-  ["string", String],
-  ["number", Number],
-  ["boolean", Boolean],
-  ["date", Date],
-]);
-
 /** A primitive value as text; undefined for null, documents and arrays. */
 function Text(value: WriteValue | TermJson): string | undefined {
   if (value === null || value === undefined || IsObject(value)) {
@@ -92,9 +76,15 @@ function Written(
         : new Date(IsText(value) ? value : Number.NaN);
     return Number.isNaN(date.getTime()) ? undefined : TimeOf(date);
   }
-  const fits = value.constructor === CONSTRUCTORS.get(descriptor.kind);
-  const finite = descriptor.kind !== "number" || Number.isFinite(value);
-  return fits && finite && IsTermJson(value) ? value : undefined;
+  if (descriptor.kind === "string") {
+    return IsText(value) ? value : undefined;
+  }
+  if (descriptor.kind === "number") {
+    return IsNumber(value) && Number.isFinite(value) ? value : undefined;
+  }
+  return descriptor.kind === "boolean" && (value === true || value === false)
+    ? value
+    : undefined;
 }
 
 function Invalid(
@@ -167,7 +157,10 @@ function KeyClassOf(term: TermJson): KeyClass | undefined {
   if (Array.isArray(term)) {
     return term[0] === TermType.MAKE_ARRAY ? "array" : undefined;
   }
-  return KEY_CONSTRUCTORS.get(term?.constructor);
+  if (IsText(term)) {
+    return "string";
+  }
+  return IsNumber(term) ? "number" : undefined;
 }
 
 /** A key term as the plain value the table stores. */

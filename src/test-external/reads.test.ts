@@ -9,7 +9,7 @@ import {
 import { GetOptions } from "../config";
 import { SelectionQuery } from "../implementations/database/selection";
 import type { QueryStage } from "../implementations/database/utils";
-import { type ErpTables, Native, RegisterErp } from "./erp";
+import { type ErpTables, Native, Refusal, RegisterErp } from "./erp";
 import {
   AdminConnection,
   CLIENT_DATABASE,
@@ -32,16 +32,9 @@ function Table(name: string) {
 
 function BuiltTerm(query: { build(): QueryStage[] }): string {
   const context = SelectionQuery.newContext();
-  return JSON.stringify(SelectionQuery.buildTermJson(query.build(), context));
-}
-
-async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
-  try {
-    await work();
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-  throw new Error("the request was expected to be refused");
+  return JSON.stringify(
+    SelectionQuery.decode(query.build(), context).buildTerm(),
+  );
 }
 
 describe("reading an external RethinkDB table by key", () => {
@@ -80,7 +73,7 @@ describe("reading an external RethinkDB table by key", () => {
 
   it("registers a table whose keys mix types without _id, and refuses _id declared on it", async () => {
     const rows = await Table("products_mixed").run();
-    expect(rows.every((row) => !("_id" in row))).to.equal(true);
+    expect(rows.map((row) => "_id" in row)).to.deep.equal([false, false]);
     const message = await Refusal(() =>
       RegisterErp(
         { products_mixed: { fields: { _id: "string" }, indexes: {} } },
@@ -161,12 +154,12 @@ describe("the values an external RethinkDB table answers", () => {
       .lookup(Table("customers"), "customer_id", "_id")
       .pluck("_id", "customer_id")
       .run();
-    rows.forEach((row, index) =>
-      expect(row.customer_id).to.include({
-        _id: CustomerId((index * 7) % 500),
-        name: `Customer ${(index * 7) % 500}`,
-      }),
-    );
+    const expected = [0, 7].map((n) => ({
+      _id: CustomerId(n),
+      name: `Customer ${n}`,
+    }));
+    expect(rows).to.have.length(2);
+    rows.forEach((row, i) => expect(row.customer_id).to.include(expected[i]));
   });
 
   it("answers a key no row has through a lookup as a plain read does", async () => {
@@ -206,7 +199,7 @@ describe("the values an external RethinkDB table answers", () => {
       .slice(0, 3)
       .run();
     expect(series).to.have.length(3);
-    expect(series[0]).to.deep.equal({ x: 20250301, y: series[0].y });
+    expect(series[0]).to.deep.equal({ x: 20250301, y: 6 });
   });
 
   it("reads every row through CROSS_INSTANCE, and refuses a named instance", async () => {
@@ -346,7 +339,7 @@ describe("reads an external RethinkDB table's own indexes serve", () => {
       expect(await query.run()).to.be.above(0);
       const context = SelectionQuery.newContext();
       expect(
-        SelectionQuery.buildTermJson(query.build(), context),
+        SelectionQuery.decode(query.build(), context).buildTerm(),
       ).to.deep.equal([TermType.COUNT, [rows]]);
     }
   });

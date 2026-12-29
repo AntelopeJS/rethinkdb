@@ -2,19 +2,10 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { Schemas } from "../implementations/database/schema";
-import { type ErpTables, RegisterErp } from "./erp";
+import { type ErpTables, Refusal, RegisterErp } from "./erp";
 import { CustomerId } from "./fixture";
 
 let erp: Schema<ErpTables>;
-
-async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
-  try {
-    await work();
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-  throw new Error("the request was expected to be refused");
-}
 
 async function FirstEvent<T>(
   feed: AsyncIterable<T>,

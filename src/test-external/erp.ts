@@ -98,6 +98,16 @@ interface Runnable<T> {
   run(connection: Connection): Promise<T>;
 }
 
+/** The refusal message `work` rejects with; throws when `work` succeeds. */
+export async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
+  try {
+    await work();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error("the request was expected to be refused");
+}
+
 /** The answer a native query over the same rows gives, as the client's owner runs it. */
 export async function Native<T>(
   build: (table: (name: string) => RTable) => Runnable<T>,

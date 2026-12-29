@@ -1,7 +1,6 @@
 import { TermType } from "rethinkdb-ts/lib/proto/enums";
 import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 
-import { Func } from "./external-read";
 import {
   buildIndexedOrderBy,
   type DeclaredIndex,
@@ -9,8 +8,15 @@ import {
   warnUnindexedCrossInstance,
 } from "./indexes";
 import { InKeyOrder } from "./key-order";
-import { FindIndex, GetIndex } from "./schema";
-import { IsListTerm, IsTableTerm, type QueryStage, ReadPath } from "./utils";
+import { FindIndex } from "./schema";
+import {
+  Func,
+  IsListTerm,
+  IsOfType,
+  IsTableTerm,
+  type QueryStage,
+  ReadPath,
+} from "./utils";
 
 /** The table an `orderBy` sorts, and what its rows are for: a write, or a change feed. */
 interface OrderedTable {
@@ -26,13 +32,7 @@ const LIST_DEPTH = 2;
 
 /** Whether an index leaves `value` out: a null, an object, or a list that holds either. */
 function isUnindexed(value: TermJson, depth: number = LIST_DEPTH): TermJson {
-  const isRefused: TermJson = [
-    TermType.CONTAINS,
-    [
-      [TermType.MAKE_ARRAY, UNINDEXED_TYPES],
-      [TermType.TYPE_OF, [value]],
-    ],
-  ];
+  const isRefused = IsOfType(value, UNINDEXED_TYPES);
   if (depth === 0) {
     return isRefused;
   }
@@ -133,10 +133,9 @@ export function handleOrderBy(
       return orderByIndex(prev, declared, isDescending);
     }
   }
-  const { fields } = GetIndex(schemaId, tableName, indexName);
   return sort(
     isWritten ? prev : InKeyOrder(rows),
-    fields ?? [indexName],
+    definition?.fields ?? [indexName],
     isDescending,
   );
 }

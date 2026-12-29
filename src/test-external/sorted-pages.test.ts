@@ -380,10 +380,10 @@ function sortedIds(
 }
 
 function termOf(read: Stream<ErpRow>): TermJson {
-  return SelectionQuery.buildTermJson(
+  return SelectionQuery.decode(
     read.build(),
     SelectionQuery.newContext(),
-  );
+  ).buildTerm();
 }
 
 /** `term` as a server runs it whose `distinct` answers the elements in the order it reads them. */
