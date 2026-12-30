@@ -1,11 +1,29 @@
 # Changelog
 
-## Unreleased
+## v1.11.1
+
+[compare changes](https://github.com/AntelopeJS/rethinkdb/compare/v1.11.0...v1.11.1)
 
 ### ⚠️ Upgrade notes
 
 - `update()`, and an insert with `conflict: "update"`, clear a field set to `undefined`: they store null. Before, they kept the stored value. `update({ email: undefined })` now erases the email, and so does `update({ email: form.email })` when the form has none. To keep the stored value, leave the field out of the document. This also holds on an external instance, where 1.11.0 kept the value.
 - `merge()` answers null for a field set to `undefined`. Before, it kept the value of the field. `update((box) => ({ size: box.key("size").merge({ width: undefined }) }))` now erases the width.
+
+### 🩹 Fixes
+
+- **database:** Refuse writes to an instance another process destroyed ([#234](https://github.com/AntelopeJS/rethinkdb/pull/234))
+- **database:** Clear a field an update or an upsert writes as undefined ([#235](https://github.com/AntelopeJS/rethinkdb/pull/235))
+- **database:** Group by values the server cannot order together ([#237](https://github.com/AntelopeJS/rethinkdb/pull/237))
+- Keep every field of a row its own ([#238](https://github.com/AntelopeJS/rethinkdb/pull/238))
+- **database:** Keep the rows of an instance recreated during destroyInstance ([#239](https://github.com/AntelopeJS/rethinkdb/pull/239))
+
+### 💅 Refactors
+
+- **database:** Remove dead code, duplicate helpers, and redundant tests ([#236](https://github.com/AntelopeJS/rethinkdb/pull/236))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
 
 ## v1.11.0
 
