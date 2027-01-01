@@ -8,6 +8,7 @@ import {
   allocateArgNumber,
   type DecodingContext,
   Func,
+  isConstant,
   IsList,
   IsNumber,
   IsObject,
@@ -202,20 +203,7 @@ export function StoredRowPredicate(
   ];
 }
 
-type Constant = string | number | boolean | Date | null | undefined;
 type Operand = QueryStage["args"][number];
-
-/** Whether `value` is a literal the server compares with a value of any type. */
-function isConstant(value: Operand): value is Constant {
-  return (
-    value === undefined ||
-    value === null ||
-    typeof value === "boolean" ||
-    IsText(value) ||
-    IsNumber(value) ||
-    (value instanceof Date && !Number.isNaN(value.getTime()))
-  );
-}
 
 /**
  * Whether the server answers `value` for every stored row the argument `row` stands for: it is a
