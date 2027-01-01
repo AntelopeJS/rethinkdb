@@ -5,9 +5,7 @@ import {
 import { IsValueProxy } from "@antelopejs/interface-database";
 
 import { IsLiteralMatch } from "./expression";
-import { IsNumber, IsText, type QueryStage } from "./utils";
-
-type Constant = string | number | boolean | Date | null | undefined;
+import { isConstant, IsText, type QueryStage } from "./utils";
 
 /** The stages that answer documents when the rows they read are documents. */
 const DOCUMENT_STAGES = new Set(["filter", "orderBy", "lookup", "slice"]);
@@ -19,18 +17,6 @@ const COMPARISONS = new Set([
   "cmp_lt",
   "cmp_le",
 ]);
-
-/** Whether `value` is a literal the server compares with a value of any type. */
-function isConstant(value: unknown): value is Constant {
-  return (
-    value === undefined ||
-    value === null ||
-    typeof value === "boolean" ||
-    IsText(value) ||
-    IsNumber(value) ||
-    (value instanceof Date && !Number.isNaN(value.getTime()))
-  );
-}
 
 /**
  * Whether the server answers `condition` for every document the argument `row` stands for: it only

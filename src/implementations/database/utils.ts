@@ -40,6 +40,20 @@ export function IsNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
+export type Constant = string | number | boolean | Date | null | undefined;
+
+/** Whether `value` is a literal the server compares with a value of any type. */
+export function isConstant(value: unknown): value is Constant {
+  return (
+    value === undefined ||
+    value === null ||
+    typeof value === "boolean" ||
+    IsText(value) ||
+    IsNumber(value) ||
+    (value instanceof Date && !Number.isNaN(value.getTime()))
+  );
+}
+
 /** Whether `value` is a list. */
 export function IsList(value: unknown): value is unknown[] {
   return Array.isArray(value);
