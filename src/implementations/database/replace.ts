@@ -8,8 +8,8 @@ import { Func, PRIMARY_KEY_FIELD, TENANT_ID_FIELD } from "./utils";
 
 /**
  * Replaces each row of `target` that still meets `rechecks` by `document`, a term, in the same
- * instance and under the row's own key, and answers how many changed. The server refuses a query inside the function of a
- * replace, so it evaluates `document` first.
+ * instance and under the row's own key, and answers how many changed. The server refuses a query
+ * inside the function of a replace, so it evaluates `document` first.
  */
 export async function ReplaceRows(
   target: WriteTarget & { tenantId: string },

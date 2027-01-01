@@ -11,7 +11,6 @@ import {
   Func,
   IsList,
   IsObject,
-  IsTermJson,
   IsTextList,
   PRIMARY_KEY_FIELD,
   TENANT_ID_FIELD,
@@ -128,29 +127,14 @@ export async function InsertComputed(
   return IsTextList(stringKeys) ? stringKeys : [];
 }
 
-const NON_DETERMINISTIC = new Set<unknown>([
-  TermType.TABLE,
-  TermType.JAVASCRIPT,
-  TermType.HTTP,
-  TermType.RANDOM,
-  TermType.UUID,
-]);
-
-/** Whether the server can run `term` inside the function of a `replace`: it reads no table and draws no random value. */
-export function IsDeterministic(term: TermJson): boolean {
+/** Whether `term` reads a table, which the server refuses inside the function of a `replace`. */
+export function ReadsTable(term: unknown): boolean {
   if (IsList(term)) {
     const [type, args, options] = term;
-    const parts = [...(IsList(args) ? args : []), options ?? null];
-    return (
-      !NON_DETERMINISTIC.has(type) &&
-      parts.every((part) => IsTermJson(part) && IsDeterministic(part))
-    );
+    const parts = [...(IsList(args) ? args : []), options];
+    return type === TermType.TABLE || parts.some(ReadsTable);
   }
-  return IsObject(term)
-    ? Object.values(term).every(
-        (value: unknown) => IsTermJson(value) && IsDeterministic(value),
-      )
-    : true;
+  return IsObject(term) && Object.values(term).some(ReadsTable);
 }
 
 /**

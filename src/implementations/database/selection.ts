@@ -16,7 +16,7 @@ import {
   HasComputedKeys,
   InsertComputed,
   InsertGiven,
-  IsDeterministic,
+  ReadsTable,
   UpdateRows,
   WhileSelected,
 } from "./instance-writes";
@@ -386,7 +386,9 @@ export class SelectionQuery {
     const filters = this.streamStages
       .filter(({ stage }) => stage === "filter")
       .map((stage) => FilterPredicate(stage, this.context));
-    return [...this.indexRechecks, ...filters].filter(IsDeterministic);
+    return [...this.indexRechecks, ...filters].filter(
+      (predicate) => !ReadsTable(predicate),
+    );
   }
 
   public isScopedTenant(): boolean {
