@@ -19,36 +19,41 @@ import { DistinctKeys, Func, type QueryStage, StageNamed } from "./utils";
 
 type SelectionStageHandler = (query: SelectionQuery, stage: QueryStage) => void;
 
+/** The most keys of a `getAll` a write checks each row against again: the check scans the keys for each row. */
+const MAX_RECHECKED_KEYS = 64;
+
 function updateChanges(query: SelectionQuery, changes: TermJson): TermJson {
   const cleared = ClearUndefined(changes);
   return query.isScopedTenant() ? WithoutInstance(cleared) : cleared;
 }
 
 /**
- * The rows `read` selects by `index`, each once. A `multi` index holds a row once per element, so its
- * rows are read again by primary key, except for a change feed, which has to follow the index.
+ * The rows `read` selects by `index`, each once, which a write checks again against the index when
+ * `isRechecked`. A `multi` index holds a row once per element, so its rows are read again by
+ * primary key, except for a change feed, which has to follow the index.
  */
 function SelectOnce(
   query: SelectionQuery,
   index: string | undefined,
   read: IndexedRead,
+  isRechecked: boolean,
 ): TermJson {
   const rows = query.selectByIndex(index, read);
   const { schemaId, tableName } = query;
   const definition = index && FindIndex(schemaId, tableName, index);
-  const repeatsRows =
-    definition &&
-    definition.multi &&
-    (query.isScopedTenant() || definition.crossInstance) &&
-    !query.isChangeStream;
-  if (!repeatsRows) {
+  if (!definition) {
     return rows;
   }
   const declared = { schemaId, tableName, indexName: index, definition };
-  return query.selectInScanOrder(
-    rows,
-    buildIndexPredicate(declared, read.matches),
-  );
+  const predicate = buildIndexPredicate(declared, read.matches);
+  if (isRechecked) {
+    query.recheckOnWrite(predicate);
+  }
+  const repeatsRows =
+    definition.multi &&
+    (query.isScopedTenant() || definition.crossInstance) &&
+    !query.isChangeStream;
+  return repeatsRows ? query.selectInScanOrder(rows, predicate) : rows;
 }
 
 /** The handler of each key selection or write stage. */
@@ -91,7 +96,12 @@ export const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
       };
       query.term = query.external
         ? query.external.select(options?.index, read)
-        : SelectOnce(query, options?.index, read);
+        : SelectOnce(
+            query,
+            options?.index,
+            read,
+            keys.length <= MAX_RECHECKED_KEYS,
+          );
     },
   ],
   [
@@ -123,7 +133,7 @@ export const SELECTION_STAGES = new Map<string, SelectionStageHandler>([
         ? query.external.select(options?.index, read, !hasNull)
         : hasNull
           ? query.selectByScan(options.index, read)
-          : SelectOnce(query, options?.index, read);
+          : SelectOnce(query, options?.index, read, true);
     },
   ],
   [

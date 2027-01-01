@@ -10,6 +10,7 @@ import {
   allocateArgNumber,
   Func,
   IsList,
+  IsObject,
   IsTextList,
   PRIMARY_KEY_FIELD,
   TENANT_ID_FIELD,
@@ -126,15 +127,49 @@ export async function InsertComputed(
   return IsTextList(stringKeys) ? stringKeys : [];
 }
 
+/** Whether `term` reads a table, which the server refuses inside the function of a `replace`. */
+export function ReadsTable(term: unknown): boolean {
+  if (IsList(term)) {
+    const [type, args, options] = term;
+    const parts = [...(IsList(args) ? args : []), options];
+    return type === TermType.TABLE || parts.some(ReadsTable);
+  }
+  return IsObject(term) && Object.values(term).some(ReadsTable);
+}
+
 /**
- * Updates the rows of `target` by `changes`, a document or a function of the row, and answers how
- * many changed. ReQL's own `update` merges a nested object into the stored one, where the contract
- * has each named field replaced whole. Null changes leave the row as it is. The server refuses a query inside the
- * function of a `replace`, so it evaluates a document first.
+ * What a write makes of `row`: `written` while the row still meets each of `rechecks`, the
+ * predicates its selection read it by; otherwise the row as it is, or null once it was deleted.
+ * A write on a selection reads its rows first, so a row another write changed in between would
+ * be written on a condition it no longer meets.
+ */
+export function WhileSelected(
+  row: TermJson,
+  rechecks: TermJson[],
+  written: TermJson,
+): TermJson {
+  const meets = rechecks.map((predicate): TermJson => [
+    TermType.DEFAULT,
+    [[TermType.FUNCALL, [predicate, row]], false],
+  ]);
+  const selected: TermJson = [
+    TermType.AND,
+    [[TermType.NE, [row, null]], ...meets],
+  ];
+  return [TermType.BRANCH, [selected, written, row]];
+}
+
+/**
+ * Updates the rows of `target` that still meet `rechecks` by `changes`, a document or a function
+ * of the row, and answers how many changed. ReQL's own `update` merges a nested object into the
+ * stored one, where the contract has each named field replaced whole. Null changes leave the row
+ * as it is. The server refuses a query inside the function of a `replace`, so it evaluates a
+ * document first.
  */
 export async function UpdateRows(
   target: WriteTarget,
   changes: TermJson,
+  rechecks: TermJson[],
 ): Promise<number> {
   const replaceBy = (changesOf: (row: TermJson) => TermJson): TermJson => {
     const updated = Func((row) => {
@@ -143,7 +178,7 @@ export async function UpdateRows(
         [[TermType.EQ, [given, null]], row, ShallowMerge(row, given)],
       ]);
       const applied: TermJson = [TermType.FUNCALL, [apply, changesOf(row)]];
-      return [TermType.BRANCH, [[TermType.EQ, [row, null]], null, applied]];
+      return WhileSelected(row, rechecks, applied);
     });
     return [TermType.REPLACE, [target.rows, updated]];
   };

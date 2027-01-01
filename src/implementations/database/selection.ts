@@ -4,7 +4,7 @@ import type { TermJson } from "rethinkdb-ts/lib/internal-types";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import type { WriteDocument } from "@antelopejs/interface-database/common";
 
-import { applyStreamStages, type StreamTable } from "./stream";
+import { applyStreamStages, FilterPredicate, type StreamTable } from "./stream";
 import { executeBounded, executeTermJson } from "../../connection";
 import { IsWriteResult } from "../../write-result";
 import { SELECTION_STAGES } from "./selection-stages";
@@ -16,7 +16,9 @@ import {
   HasComputedKeys,
   InsertComputed,
   InsertGiven,
+  ReadsTable,
   UpdateRows,
+  WhileSelected,
 } from "./instance-writes";
 import { ReplaceRows } from "./replace";
 import {
@@ -97,6 +99,8 @@ export class SelectionQuery {
   public readonly external?: ExternalReads;
   private streamStages: QueryStage[] = [];
   private rawTarget?: TermJson;
+  /** The predicates of the indexes this selection reads its rows by. */
+  private readonly indexRechecks: TermJson[] = [];
 
   public constructor(
     public readonly schemaId: string,
@@ -219,7 +223,8 @@ export class SelectionQuery {
   public async run(): Promise<any> {
     const RUN_HANDLERS = {
       insert: () => this.runInsert(),
-      update: () => UpdateRows(this.writeTarget(), this.newValue),
+      update: () =>
+        UpdateRows(this.writeTarget(), this.newValue, this.rechecks()),
       replace: () => this.runReplace(),
       delete: () => this.runDelete(),
     } satisfies Record<WriteResultType, () => Promise<any>>;
@@ -352,6 +357,7 @@ export class SelectionQuery {
     const definition = FindIndex(schemaId, tableName, indexName) ?? {};
     const declared = { schemaId, tableName, indexName, definition };
     const predicate = buildIndexPredicate(declared, read.matches);
+    this.recheckOnWrite(predicate);
     return [TermType.FILTER, [this.term, predicate]];
   }
 
@@ -364,6 +370,25 @@ export class SelectionQuery {
       return read.lookup(this.term, lookup);
     }
     return this.buildTenantFilterTerm(read.lookup(this.getTableTerm(), lookup));
+  }
+
+  /** Has a write check `predicate`, a function of the row, again on each row it writes. */
+  public recheckOnWrite(predicate: TermJson) {
+    this.indexRechecks.push(predicate);
+  }
+
+  /**
+   * The predicates this selection reads its rows by, index and filters, which a write checks
+   * again on each row it writes. The server refuses a read of a table inside the function of a
+   * write, so a predicate that reads one is only checked when the rows are read.
+   */
+  private rechecks(): TermJson[] {
+    const filters = this.streamStages
+      .filter(({ stage }) => stage === "filter")
+      .map((stage) => FilterPredicate(stage, this.context));
+    return [...this.indexRechecks, ...filters].filter(
+      (predicate) => !ReadsTable(predicate),
+    );
   }
 
   public isScopedTenant(): boolean {
@@ -464,11 +489,19 @@ export class SelectionQuery {
     return ReplaceRows(
       { ...this.writeTarget(), tenantId: this.tenant.tenantId },
       this.newValue,
+      this.rechecks(),
     );
   }
 
   private async runDelete() {
-    const deleteTerm: TermJson = [TermType.DELETE, [this.term]];
+    const rechecks = this.rechecks();
+    const deleteTerm: TermJson =
+      rechecks.length === 0
+        ? [TermType.DELETE, [this.term]]
+        : [
+            TermType.REPLACE,
+            [this.term, Func((row) => WhileSelected(row, rechecks, null))],
+          ];
     const result: unknown = await ExecuteWrite(this.writeTarget(), deleteTerm);
     return IsWriteResult(result) ? result.deleted : 0;
   }
