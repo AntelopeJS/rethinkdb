@@ -154,14 +154,21 @@ function unlessNull(
   return [TermType.FUNCALL, [present, term]];
 }
 
+/** The predicate of a `filter` stage, a function of the row. */
+export function FilterPredicate(
+  stage: QueryStage,
+  context: DecodingContext,
+): TermJson {
+  const [func] = StageNamed(stage, "filter").args;
+  return Func((row) => DecodeFunction(func, context, [row]));
+}
+
 function handleFilter(
   prev: TermJson,
   stage: QueryStage,
   context: DecodingContext,
 ): TermJson {
-  const [func] = StageNamed(stage, "filter").args;
-  const predicate = Func((row) => DecodeFunction(func, context, [row]));
-  return [TermType.FILTER, [prev, predicate]];
+  return [TermType.FILTER, [prev, FilterPredicate(stage, context)]];
 }
 
 function handlePluck(

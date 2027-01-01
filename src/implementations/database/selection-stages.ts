@@ -25,8 +25,9 @@ function updateChanges(query: SelectionQuery, changes: TermJson): TermJson {
 }
 
 /**
- * The rows `read` selects by `index`, each once. A `multi` index holds a row once per element, so its
- * rows are read again by primary key, except for a change feed, which has to follow the index.
+ * The rows `read` selects by `index`, each once, which a write checks again against the index. A
+ * `multi` index holds a row once per element, so its rows are read again by primary key, except
+ * for a change feed, which has to follow the index.
  */
 function SelectOnce(
   query: SelectionQuery,
@@ -36,19 +37,17 @@ function SelectOnce(
   const rows = query.selectByIndex(index, read);
   const { schemaId, tableName } = query;
   const definition = index && FindIndex(schemaId, tableName, index);
-  const repeatsRows =
-    definition &&
-    definition.multi &&
-    (query.isScopedTenant() || definition.crossInstance) &&
-    !query.isChangeStream;
-  if (!repeatsRows) {
+  if (!definition) {
     return rows;
   }
   const declared = { schemaId, tableName, indexName: index, definition };
-  return query.selectInScanOrder(
-    rows,
-    buildIndexPredicate(declared, read.matches),
-  );
+  const predicate = buildIndexPredicate(declared, read.matches);
+  query.recheckOnWrite(predicate);
+  const repeatsRows =
+    definition.multi &&
+    (query.isScopedTenant() || definition.crossInstance) &&
+    !query.isChangeStream;
+  return repeatsRows ? query.selectInScanOrder(rows, predicate) : rows;
 }
 
 /** The handler of each key selection or write stage. */
